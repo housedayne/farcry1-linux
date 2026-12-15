@@ -62,3 +62,15 @@ rm /path/to/FarCry/bin64linux/fcprobe.so          # test library, not needed
 * **Renderer, input, audio, video** still use Windows-only APIs or closed
   libraries (Direct3D/wgl, DirectInput, Crytek's FMOD-based sound library,
   Bink) and need new backends.
+
+## License
+
+The port's own work in this repository is licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md): anyone may use, copy,
+change and share it for free, for any noncommercial purpose. Selling it or
+using it commercially is not allowed.
+
+This license covers only what the port's contributors wrote. It does not
+cover, and cannot grant any rights to, the Far Cry source code or game: the
+original lines that appear inside `patches/` (as context, or as edited or
+moved code) and the game itself remain the property of Crytek and Ubisoft.
