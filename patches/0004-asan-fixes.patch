@@ -1,0 +1,64 @@
+diff --git a/CryCommon/VertexFormats.h b/CryCommon/VertexFormats.h
+index d277cbe..d41d7ca 100644
+--- a/CryCommon/VertexFormats.h
++++ b/CryCommon/VertexFormats.h
+@@ -441,6 +441,20 @@ static struct SBufInfoTable gBufInfoTable[] =
+     OOFS(color.dcolor),
+     OOFS(seccolor.dcolor),
+     OOFS(normal.x),
++#undef OOFS
++  },
++  // The last three formats had no entries, so lookups for them read past the
++  // end of the table (whatever memory followed). Linux port: added.
++  {  //VERTEX_FORMAT_T3F_B3F_N3F (tangent space only)
++    0
++  },
++  {  //VERTEX_FORMAT_TEX2F (texture coordinates at offset 0, which this table cannot express)
++    0
++  },
++  {  //VERTEX_FORMAT_P3F_COL4UB_TEX2F_TEX2F
++#define OOFS(x) (int)&(((struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F_TEX2F *)0)->x)  
++    OOFS(st0[0]),
++    OOFS(color.dcolor),
+ #undef OOFS
+   },
+ };
+diff --git a/CrySystem/Log.cpp b/CrySystem/Log.cpp
+index 14c5574..6427d29 100644
+--- a/CrySystem/Log.cpp
++++ b/CrySystem/Log.cpp
+@@ -396,7 +396,7 @@ void CLog::LogStringToFile( const char *szString,bool bAdd )
+ 		strcat(szTemp,"\n");
+ 
+ 	if (szTemp[0] == '$')
+-		strcpy(szTemp, szTemp+2);
++		memmove(szTemp, szTemp+2, strlen(szTemp+2)+1);	// overlapping: strcpy is undefined here
+ 
+ #ifdef _WIN32
+ 	if (!m_pLogIncludeTime)
+diff --git a/CrySystem/SystemWin32.cpp b/CrySystem/SystemWin32.cpp
+index e4f5d8e..9539cf7 100644
+--- a/CrySystem/SystemWin32.cpp
++++ b/CrySystem/SystemWin32.cpp
+@@ -874,7 +874,7 @@ void CSystem::Error( const char *format,... )
+ 		bHandled = GetUserCallback()->OnError( szBuffer );
+ 
+ 	// remove verbosity tag since it is not supported by ::MessageBox
+-	strcpy(szBuffer,szBuffer+1);
++	memmove(szBuffer,szBuffer+1,strlen(szBuffer+1)+1);	// overlapping: strcpy is undefined here
+ 
+ #ifdef WIN32
+ 	if (!bHandled)
+diff --git a/CrySystem/XConsoleVariable.cpp b/CrySystem/XConsoleVariable.cpp
+index 140d99f..3869279 100644
+--- a/CrySystem/XConsoleVariable.cpp
++++ b/CrySystem/XConsoleVariable.cpp
+@@ -234,7 +234,7 @@ void CXConsoleVariable::Set(const char* s)
+ 		*m_nValue=atoi(s);
+ 	if(m_fValue)
+ 		*m_fValue=(float)(atof(s));
+-	if (m_sValue)
++	if (m_sValue && m_sValue != s)	// Refresh() passes the variable's own buffer
+ 	{
+ 		strcpy(m_sValue,s);
+ 	}

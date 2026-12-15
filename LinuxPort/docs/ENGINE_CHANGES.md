@@ -178,3 +178,17 @@ were compiled out on Linux.
   slots but only 8 are ever filled; the rest held garbage, and Release
   builds crashed on quit. The constructor now clears every environment-map
   slot, like the texture pointers fixed for milestone 1.
+
+## Found with AddressSanitizer (patch 0004)
+
+Bugs in the original engine, all platforms:
+
+* `CryCommon/VertexFormats.h`: `gBufInfoTable` had 14 entries for 17 vertex
+  formats, so `GetVertBufComps` read past the end of the table for the last
+  three (at renderer start-up, for every renderer). Entries added.
+* `CrySystem/Log.cpp`, `SystemWin32.cpp`: `strcpy(buf, buf+n)` to drop a
+  prefix. Overlapping `strcpy` is undefined and can garble the text with
+  optimised C libraries; now `memmove`.
+* `CrySystem/XConsoleVariable.cpp`: `Set()` copied a string onto itself
+  when `Refresh()` passed the variable's own buffer; skipped now.
+

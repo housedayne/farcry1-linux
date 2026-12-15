@@ -95,6 +95,15 @@ WIN_HWND CVKRenderer::Init(int x, int y, int width, int height, unsigned int cbp
 {
   if (!bReInit)
   {
+    // While the port is in development a crash in fullscreen can leave the
+    // desktop black, so fullscreen needs FC_FULLSCREEN=1 as well as
+    // r_Fullscreen.
+    if (fullscreen && !(getenv("FC_FULLSCREEN") && atoi(getenv("FC_FULLSCREEN")) != 0))
+    {
+      iLog->Log("Vulkan renderer: r_Fullscreen ignored during development (set FC_FULLSCREEN=1 to allow it)");
+      fprintf(stderr, "[vk] starting windowed; set FC_FULLSCREEN=1 for fullscreen\n");
+      fullscreen = false;
+    }
     iLog->Log("Vulkan renderer: init %dx%d %s", width, height, fullscreen ? "fullscreen" : "windowed");
     m_bVSync = CV_r_vsync != 0;
     if (!InitWindow(width, height, fullscreen) || !InitInstance() || !InitDevice() ||

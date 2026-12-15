@@ -23,10 +23,15 @@ from roughly 2016 on).
 
 ```sh
 cmake -S LinuxPort -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake --build build --parallel 6
 ctest --test-dir build --output-on-failure
 LinuxPort/tools/check_symbols.sh build/bin     # every module's imports are satisfied
 ```
+
+Keep the number of parallel jobs to about one per 5 GB of RAM: a few of the
+engine files need over 2 GB each to compile, and `--parallel` without a
+number starts one compiler per CPU core, which can run a large machine out
+of memory.
 
 Everything lands in `build/bin/`: the engine modules (`crysystem.so`,
 `cryphysics.so`, …, lowercase, as the engine's Linux code loads them),
@@ -81,8 +86,10 @@ cp build/bin/*.so build/bin/farcry /path/to/FarCry/bin64linux/
 /path/to/FarCry/bin64linux/farcry
 ```
 
-It reads the resolution and window mode from the game's `system.cfg`
-(`r_Width`, `r_Height`, `r_Fullscreen`); fullscreen uses the desktop
+It reads the resolution from the game's `system.cfg` (`r_Width`,
+`r_Height`). While the port is in development it always starts in a window:
+a crash in fullscreen can leave the desktop black. To allow fullscreen
+(`r_Fullscreen = "1"`), also set `FC_FULLSCREEN=1`; it then uses the desktop
 resolution. Any `r_Driver` setting other than `NULL` selects the Vulkan
 renderer. The client needs the whole installation, including
 `FCData/Textures.pak` and `Languages/` (fonts and menu text).
@@ -99,6 +106,7 @@ For testing, these environment variables are read by the renderer:
 | `FC_SCREENSHOT_FRAMES=60,300` | Save those frames as PNG files. |
 | `FC_SCREENSHOT_DIR=dir` | Where to save them (default: the game folder). |
 | `FC_QUIT_AFTER_FRAMES=n` | Quit after `n` frames. |
+| `FC_FULLSCREEN=1` | Allow fullscreen when `r_Fullscreen` is set. |
 | `FC_VK_DEVICE=i` | Use the `i`th Vulkan device instead of the first discrete GPU. |
 | `FC_VK_TEST_TEXTURE=path` | Draw that game texture over the menu (checks the texture loader). |
 

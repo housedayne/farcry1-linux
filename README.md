@@ -46,7 +46,7 @@ farcry1-linux/scripts/apply.sh /path/to/Far-Cry-1-Source-Full     # patches it i
 
 cmake -S farcry1-linux/LinuxPort -B build -DCMAKE_BUILD_TYPE=Release \
       -DFARCRY_SOURCE_ROOT=/path/to/Far-Cry-1-Source-Full
-cmake --build build --parallel
+cmake --build build --parallel 6     # about one job per 5 GB of RAM
 ctest --test-dir build --output-on-failure
 farcry1-linux/LinuxPort/tools/check_symbols.sh build/bin
 ```
@@ -65,9 +65,10 @@ cp build/bin/*.so build/bin/farcry /path/to/FarCry/bin64linux/
 ```
 
 `/path/to/FarCry` is your game installation; it needs to be complete
-(including `FCData/Textures.pak` and `Languages/`). The resolution and
-window mode come from the game's `system.cfg` (`r_Width`, `r_Height`,
-`r_Fullscreen`). A Vulkan 1.3 driver is required (current Mesa or NVIDIA
+(including `FCData/Textures.pak` and `Languages/`). The resolution comes
+from the game's `system.cfg` (`r_Width`, `r_Height`). For now the game
+always starts in a window, because a crash in fullscreen can leave the
+desktop black; set `FC_FULLSCREEN=1` to allow fullscreen. A Vulkan 1.3 driver is required (current Mesa or NVIDIA
 drivers). Testing options are listed in
 [LinuxPort/README.md](LinuxPort/README.md#running-the-game-client).
 
