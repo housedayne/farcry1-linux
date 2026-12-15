@@ -105,6 +105,20 @@ alone. Windows builds are unaffected (NTFS is case-insensitive and accepts `/`).
 * `CCPEndpoint.cpp`: its fallback `GetCurrentProcessId()` is not compiled on
   Linux (WinBase.h provides it).
 
+## Compiler flags that keep the original code working
+
+Set for all engine code in `cmake/EngineModules.cmake`, each because the
+original code relies on behaviour that modern compilers optimise away:
+
+* `-fno-strict-aliasing`: floats, ints and pointers are type-punned freely.
+* `-fno-delete-null-pointer-checks`: some code compares `this` with NULL.
+* `-fwrapv`: signed overflow is relied on in hashing and fixed-point code.
+* `-fno-lifetime-dse` (GCC): classes such as `STexPic`, `CTexMan` and
+  `CRenderer` zero-fill their memory in their own `operator new` and leave
+  members uninitialised in the constructor. GCC may delete that zero-fill
+  before the constructor runs; GCC 16 does, and the client crashed on its
+  first texture (`STexPic::Unlink` through a garbage pointer).
+
 ## Running without the original AI module
 
 * `SystemInit.cpp` `InitAISystem`: loads the AI module without quitting when

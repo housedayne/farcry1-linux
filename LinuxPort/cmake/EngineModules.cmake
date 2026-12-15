@@ -29,6 +29,12 @@ target_compile_options(farcry_engine_flags INTERFACE
   -fno-strict-aliasing
   -fno-delete-null-pointer-checks
   -fwrapv
+  # Several classes (STexPic, CTexMan, CRenderer, ...) have an operator new
+  # that zero-fills the memory, and constructors that rely on it instead of
+  # initialising their members. GCC may remove that zero-fill as dead before
+  # the constructor runs (lifetime dead-store elimination); GCC 16 does, and
+  # the client then crashed on the first texture. Keep the stores.
+  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU>>:-fno-lifetime-dse>
   $<$<NOT:$<BOOL:${FARCRY_LEGACY_WARNINGS}>>:-w>
   # Stand-ins for MSVC-only headers (<io.h>, <direct.h>), searched last.
   -idirafter ${CMAKE_CURRENT_SOURCE_DIR}/compat/include
