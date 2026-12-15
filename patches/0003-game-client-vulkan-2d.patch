@@ -1,0 +1,638 @@
+diff --git a/CryCommon/IRenderer.h b/CryCommon/IRenderer.h
+index a48eda2..310346c 100644
+--- a/CryCommon/IRenderer.h
++++ b/CryCommon/IRenderer.h
+@@ -135,6 +135,7 @@ template	<class T> class list2;
+ #define R_DX9_RENDERER	2
+ #define R_NULL_RENDERER	3
+ #define R_CUBAGL_RENDERER	4
++#define R_VK_RENDERER	5   // Linux port: Vulkan renderer (xrendervk.so)
+ 
+ //////////////////////////////////////////////////////////////////////
+ // Render features
+diff --git a/CryGame/Game.cpp b/CryGame/Game.cpp
+index 52517e6..cdff3d3 100644
+--- a/CryGame/Game.cpp
++++ b/CryGame/Game.cpp
+@@ -159,10 +159,8 @@ CXGame::CXGame()
+ 	m_pIngameDialogMgr = new CIngameDialogMgr();
+ 	m_pUISystem = 0;
+ 	mp_model = 0;
+-#if !defined(LINUX)
+ 	// to avoid all references to movie user in this file
+ 	m_pMovieUser = new CMovieUser(this);
+-#endif
+ 	m_nPlayerIconTexId = -1;
+ 	m_nVehicleIconTexId = -1;
+ 	m_nBuildingIconTexId = -1;
+@@ -209,7 +207,6 @@ CXGame::~CXGame()
+ 		delete m_pIngameDialogMgr;
+ 	m_pIngameDialogMgr=NULL;
+ 
+-#if !defined(LINUX)
+ 	if (m_pMovieUser)
+ 	{
+ 		if (m_pSystem)
+@@ -223,7 +220,6 @@ CXGame::~CXGame()
+ 		}
+ 		delete m_pMovieUser;
+ 	}
+-#endif
+ 	m_pMovieUser=NULL;
+ 
+ 	// shutdown the client if there is one
+@@ -431,10 +427,8 @@ void CXGame::SoftReset()
+ 		vLoadedWeapons.push_back(m_pWeaponSystemEx->GetWeaponClass(i)->GetName());
+ 
+ 	m_pWeaponSystemEx->Reset();
+-#if !defined(LINUX)
+ 	if (m_pSystem->GetIMovieSystem())
+ 		m_pSystem->GetIMovieSystem()->StopAllSequences();
+-#endif
+ 	m_pScriptObjectGame->Reset();
+ 
+ 	m_pScriptSystem->ForceGarbageCollection();
+@@ -480,10 +474,8 @@ void CXGame::Reset()
+ 	m_XSurfaceMgr.Reset();
+ 	m_XAreaMgr.Clear();
+ 	ClearTagPoints();
+-#if !defined(LINUX)
+ 	if (m_pSystem->GetIMovieSystem())
+ 		m_pSystem->GetIMovieSystem()->Reset(false);
+-#endif
+ 	m_pScriptObjectGame->Reset();
+ 
+ 	m_pScriptSystem->ForceGarbageCollection();
+@@ -548,11 +540,9 @@ bool CXGame::Init(struct ISystem *pSystem,bool bDedicatedSrv,bool bInEditor,cons
+ 	m_pServer	= NULL;
+ 
+   m_pSystem->GetILog()->Log("Game Initialization");
+-#if !defined(LINUX)	
+ 	IMovieSystem *pMovieSystem=m_pSystem->GetIMovieSystem();
+ 	if (pMovieSystem)
+ 		pMovieSystem->SetUser(m_pMovieUser);
+-#endif
+ 	if (!m_pTimeDemoRecorder)
+ 		m_pTimeDemoRecorder = new CTimeDemoRecorder(pSystem);
+   
+@@ -826,10 +816,8 @@ bool CXGame::Update()
+ //		while(extraTime - pTimer->GetAsyncCurTime() > 0)
+ //			;
+ 		DWORD	extraTime = (DWORD)((1.0f/maxFPS - pTimer->GetFrameTime())*1000.0f);
+-#if !defined(LINUX)
+ 		if(extraTime>0&&extraTime<300)//thread sleep not process sleep
+ 			Sleep(extraTime);
+-#endif
+ 	}
+ 
+ 	PhysicsVars *pVars = m_pSystem->GetIPhysicalWorld()->GetPhysVars();
+@@ -858,7 +846,6 @@ bool CXGame::Update()
+ 	bool bPause=IsInPause(pProcess);
+ 	if (m_bIsLoadingLevelFromFile)
+ 		bPause=false;
+-#if !defined(LINUX)	
+ 	// Pauses or unpauses movie system.
+ 	if (bPause != m_bMovieSystemPaused)
+ 	{
+@@ -868,7 +855,6 @@ bool CXGame::Update()
+ 		else
+ 			m_pSystem->GetIMovieSystem()->Resume();
+ 	}
+-#endif
+ 	// [marco] check current sound and vis areas
+ 	// for music etc.	
+ 	CheckSoundVisAreas();
+@@ -1450,11 +1436,9 @@ void CXGame::LoadLevelCS(bool keepclient, const char *szMapName, const char *szM
+ 
+ 		m_pSystem->GetILog()->Log("UISystem: Enabled 3D Engine!");
+ 	}
+-#if !defined(LINUX)	
+ 	if (m_pSystem->GetIMovieSystem())
+ 		m_pSystem->GetIMovieSystem()->StopAllCutScenes();
+ 	//m_lstPlayedCutScenes.clear();
+-#endif		
+ 	bool bDedicated=GetSystem()->IsDedicated();
+ 
+ 	string strGameType = g_GameType->GetString();
+@@ -1834,10 +1818,8 @@ IScriptObject *CXGame::GetScriptObject()
+ 
+ void CXGame::PlaySubtitle(ISound * pSound)
+ {
+-#if !defined(LINUX)	
+ 	if (m_pMovieUser)
+ 		m_pMovieUser->PlaySubtitles(pSound);
+-#endif
+ }
+ 
+ vector2f CXGame::GetSubtitleSize(const string &szMessage, float sizex, float sizey, const string &szFontName, const string &szFontEffect)
+diff --git a/CryGame/GameLoading.cpp b/CryGame/GameLoading.cpp
+index 9f4659f..a098d0e 100644
+--- a/CryGame/GameLoading.cpp
++++ b/CryGame/GameLoading.cpp
+@@ -566,6 +566,8 @@ bool CXGame::SaveToStream(CStream &stm, Vec3d *pos, Vec3d *angles,string sFilena
+ 	// serialize any playing cutscenes
+ 	
+ 	IMovieSystem *pMovies = m_pSystem->GetIMovieSystem();
++	if (pMovies)	// no movie system on a dedicated server
++	{
+ 	ISequenceIt *pIt = pMovies->GetSequences();
+ 	IAnimSequence *pSeq = pIt->first();
+ 	while (pSeq)
+@@ -580,6 +582,7 @@ bool CXGame::SaveToStream(CStream &stm, Vec3d *pos, Vec3d *angles,string sFilena
+ 		pSeq = pIt->next();
+ 	}
+ 	pIt->Release();
++	}
+ 
+   // save required hud/clientstuff data
+   stm.Write((BYTE)CHUNK_HUD);
+@@ -1324,16 +1327,17 @@ bool CXGame::LoadFromStream(CStream &stm, bool isdemo)
+ 			break;
+ 		case CHUNK_INGAME_SEQUENCE:
+ 			{
+-#if !defined(LINUX)	
+ 				IMovieSystem *pMovies = m_pSystem->GetIMovieSystem();
+ 				char szName[1024];
+ 				stm.Read(szName,1024);
+ 				float fTime;
+ 				stm.Read(fTime);
+-				IAnimSequence *pSeq = pMovies->FindSequence(szName);
+-				pMovies->PlaySequence(pSeq,false);
+-				pMovies->SetPlayingTime(pSeq,fTime);
+-#endif
++				if (pMovies)	// no movie system on a dedicated server
++				{
++					IAnimSequence *pSeq = pMovies->FindSequence(szName);
++					pMovies->PlaySequence(pSeq,false);
++					pMovies->SetPlayingTime(pSeq,fTime);
++				}
+ 			}
+ 			break;
+     case CHUNK_HUD:
+@@ -2927,16 +2931,17 @@ bool CXGame::LoadFromStream_PATCH_1(CStream &stm, bool isdemo, CScriptObjectStre
+ 			break;
+ 		case CHUNK_INGAME_SEQUENCE:
+ 			{
+-#if !defined(LINUX)	
+ 				IMovieSystem *pMovies = m_pSystem->GetIMovieSystem();
+ 				char szName[1024];
+ 				stm.Read(szName,1024);
+ 				float fTime;
+ 				stm.Read(fTime);
+-				IAnimSequence *pSeq = pMovies->FindSequence(szName);
+-				pMovies->PlaySequence(pSeq,false);
+-				pMovies->SetPlayingTime(pSeq,fTime);
+-#endif
++				if (pMovies)	// no movie system on a dedicated server
++				{
++					IAnimSequence *pSeq = pMovies->FindSequence(szName);
++					pMovies->PlaySequence(pSeq,false);
++					pMovies->SetPlayingTime(pSeq,fTime);
++				}
+ 			}
+ 			break;
+ 		case CHUNK_HUD:
+diff --git a/CryGame/StringTableMgr.cpp b/CryGame/StringTableMgr.cpp
+index 3008c18..2e5ea9a 100644
+--- a/CryGame/StringTableMgr.cpp
++++ b/CryGame/StringTableMgr.cpp
+@@ -32,6 +32,30 @@ CStringTableMgr::~CStringTableMgr()
+ }
+ 
+ //////////////////////////////////////////////////////////////////////
++#if defined(LINUX)
++// UTF-8 to wchar_t (UTF-32 on Linux). mbstowcs would depend on the process
++// locale, which is "C" (ASCII only) unless the program changes it.
++static size_t Utf8ToWide(const char *s, wchar_t *out, size_t outLen)
++{
++  size_t n = 0;
++  const unsigned char *p = (const unsigned char *)s;
++  while (*p && n + 1 < outLen)
++  {
++    unsigned c = *p++;
++    int extra = 0;
++    if (c >= 0xF0) { c &= 0x07; extra = 3; }
++    else if (c >= 0xE0) { c &= 0x0F; extra = 2; }
++    else if (c >= 0xC0) { c &= 0x1F; extra = 1; }
++    else if (c >= 0x80) { c = '?'; }
++    while (extra-- > 0 && (*p & 0xC0) == 0x80)
++      c = (c << 6) | (*p++ & 0x3F);
++    out[n++] = (wchar_t)c;
++  }
++  out[n] = 0;
++  return n;
++}
++#endif
++
+ bool CStringTableMgr::Load(ISystem *pSystem,CScriptObjectLanguage &oLang, string sLanguage)
+ {
+ 	m_pSystem=pSystem;
+@@ -207,8 +231,7 @@ bool CStringTableMgr::LoadExcelXmlSpreadsheet( const string &sFileName )
+ 		// Use UTF-8 multibyte unicode decoding to convert to wide string.
+ 		// This is potentially not porrtable, for different platforms, alternative function must be used.
+ #if defined(LINUX)
+-		mbstowcs( sUnicodeStr, sUTF_8_Str, nUTF_8_Len );
+-		sUnicodeStr[ nUTF_8_Len ] = 0;
++		Utf8ToWide( sUTF_8_Str, sUnicodeStr, nUnicodeLen );
+ #else
+ 		MultiByteToWideChar( CP_UTF8,0,sUTF_8_Str,-1,sUnicodeStr,nUnicodeLen );
+ #endif
+@@ -519,7 +542,12 @@ void CStringTableMgr::AppendToUnicodeString(const string& sSource, wstring &sDes
+ 	swTemp.resize(sSource.size()+1);
+ 
+ #if defined(LINUX)
+-	swprintf (&swTemp[0], swTemp.size(), L"%S", sSource.c_str());
++	// Windows' wide printf reads %S as a narrow string in the ANSI code page
++	// (script text is Latin-1/1252); glibc reads %S as a wide string. Widen
++	// byte by byte instead.
++	for (size_t i = 0; i < sSource.size(); i++)
++		swTemp[i] = (wchar_t)(unsigned char)sSource[i];
++	swTemp[sSource.size()] = 0;
+ #else
+ 	swprintf (&swTemp[0], L"%S", sSource.c_str());
+ #endif
+@@ -533,7 +561,12 @@ void CStringTableMgr::AppendToAsciiString(const string& sSource, string &sDest)
+ 	std::vector<char> sTemp;
+ 	sTemp.resize(sSource.size()+1);
+ 
++#if defined(LINUX)
++	// The source is already narrow ("%S" expects a wide string on glibc).
++	strcpy (&sTemp[0], sSource.c_str());
++#else
+ 	sprintf (&sTemp[0], "%S", sSource.c_str());
++#endif
+ 	string tmp(&sTemp[0]);
+ 	sDest += tmp;
+ }
+\ No newline at end of file
+diff --git a/CryGame/XSurfaceMgr.cpp b/CryGame/XSurfaceMgr.cpp
+index 467ce17..af78165 100644
+--- a/CryGame/XSurfaceMgr.cpp
++++ b/CryGame/XSurfaceMgr.cpp
+@@ -372,9 +372,7 @@ void CXSurfaceMgr::Reset()
+ 	m_mapMaterials.clear();
+ 	m_mapMaterialProps.clear();
+ 	m_mat_default_id = -1;
+-#if !defined(LINUX)
+ 	LoadDefaults();
+-#endif
+ }
+ 
+ 
+diff --git a/CryGame/XSystemClient.cpp b/CryGame/XSystemClient.cpp
+index 028d626..cd6d795 100644
+--- a/CryGame/XSystemClient.cpp
++++ b/CryGame/XSystemClient.cpp
+@@ -91,11 +91,9 @@ void CXSystemClient::RemoveEntity(EntityId wID, bool bRemoveNow)
+ ///////////////////////////////////////////////
+ void CXSystemClient::DeleteAllEntities()
+ {
+-#if !defined(LINUX)	
+ 	IMovieSystem *pMovieSystem=m_pSystem->GetIMovieSystem();
+ 	if (pMovieSystem)
+ 		pMovieSystem->Reset(false);
+-#endif
+ 	m_pEntitySystem->Reset();
+ }
+ 
+diff --git a/CryGame/XSystemServer.cpp b/CryGame/XSystemServer.cpp
+index 167e5a0..3f46f89 100644
+--- a/CryGame/XSystemServer.cpp
++++ b/CryGame/XSystemServer.cpp
+@@ -177,11 +177,9 @@ void CXSystemServer::RemoveEntity(EntityId wID, bool bRemoveNow)
+ //!delete all entities
+ void CXSystemServer::DeleteAllEntities()
+ {
+-#if !defined(LINUX)	
+ 		IMovieSystem *pMovieSystem=m_pSystem->GetIMovieSystem();
+ 		if (pMovieSystem)
+ 			pMovieSystem->Reset(false);
+-#endif
+ 		m_pEntitySystem->Reset();
+ }
+ 
+diff --git a/CryInput/Input.cpp b/CryInput/Input.cpp
+index 36d1b90..f54f0aa 100644
+--- a/CryInput/Input.cpp
++++ b/CryInput/Input.cpp
+@@ -12,6 +12,7 @@
+ //////////////////////////////////////////////////////////////////////
+ 
+ #include "StdAfx.h"
++#include <algorithm>   // std::find
+ #pragma warning(disable:4786)
+ #include <stdio.h>
+ #include <ILog.h>
+diff --git a/CryInput/Input.h b/CryInput/Input.h
+index edf0b1c..9068d6a 100644
+--- a/CryInput/Input.h
++++ b/CryInput/Input.h
+@@ -22,6 +22,8 @@
+ #include <dinput.h>
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
++#elif defined(LINUX)
++#include <dinput.h>   // DirectInput 8 on SDL2 (LinuxPort/compat/include)
+ #endif
+ #else
+ #include <xtl.h>
+diff --git a/CryInput/StdAfx.h b/CryInput/StdAfx.h
+index e072202..28c5f87 100644
+--- a/CryInput/StdAfx.h
++++ b/CryInput/StdAfx.h
+@@ -26,6 +26,8 @@
+ #include <windows.h>
+ #define WIN32_LEAN_AND_MEAN		// Exclude rarely-used stuff from Windows headers
+ #include <dinput.h>
++#elif defined(LINUX)
++#include <dinput.h>   // DirectInput 8 on SDL2 (LinuxPort/compat/include)
+ #endif
+ 
+ //////////////////////////////////////////////////////////////////////
+diff --git a/CryInput/XKeyboard.cpp b/CryInput/XKeyboard.cpp
+index 196d4fe..703fc55 100644
+--- a/CryInput/XKeyboard.cpp
++++ b/CryInput/XKeyboard.cpp
+@@ -196,7 +196,7 @@ void CXKeyboard::SetExclusive(bool value,void *hwnd)
+ 	if (m_bExclusiveMode==value && hwnd == m_hwnd)
+ 		return;
+ 
+-#ifdef WIN32		
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	HRESULT hr;
+ 
+ 	if (hwnd)
+@@ -871,7 +871,11 @@ bool CXKeyboard::GetOSKeyName(int nKey, wchar_t *szwKeyName, int iBufSize)
+ 
+ 			wchar_t szwMyKeyName[256]={0};
+       
++#if defined(LINUX)
++			swprintf(szwMyKeyName, 256, L"%s", dido.tszName);   // %s takes a narrow string in wide printf on Linux
++#else
+ 			swprintf(szwMyKeyName, L"%S", dido.tszName);
++#endif
+ 			wcsncpy(szwKeyName, szwMyKeyName, iBufSize);
+ 
+ 			return true;
+@@ -915,7 +919,7 @@ void CXKeyboard::SetupKeyNames()
+ 	int nResult;
+ 	unsigned int vKeyCode;
+ 
+-	for (k=0;k<256;k++)
++	for (int k=0;k<256;k++)
+ 	{
+ 		vKeyCode = MapVirtualKeyEx( k, 1, GetKeyboardLayout(0) );
+ 
+diff --git a/CryInput/XKeyboard.h b/CryInput/XKeyboard.h
+index 4909d9c..ee831e8 100644
+--- a/CryInput/XKeyboard.h
++++ b/CryInput/XKeyboard.h
+@@ -106,7 +106,7 @@ protected:
+ 	unsigned char	m_cOldKeysState[256];	
+ 	unsigned char m_cTempKeys[256];	
+ 	CInput *m_pInput;
+-#ifdef WIN32	
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	LPDIRECTINPUTDEVICE8 m_pKeyboard;	
+ 	HINSTANCE m_hinst;
+ 	HWND	m_hwnd;
+diff --git a/CryInput/XMouse.cpp b/CryInput/XMouse.cpp
+index c357ea8..e671b54 100644
+--- a/CryInput/XMouse.cpp
++++ b/CryInput/XMouse.cpp
+@@ -43,7 +43,7 @@ static char g_mdata[0x80] __attribute__((aligned(64)));
+ #endif
+ /////End PS2 specific include /////////////
+ 
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ #ifndef _XBOX
+ ///////////////////////////////////////////
+ bool CXMouse::Init(ISystem *pSystem,LPDIRECTINPUT8 &g_pdi, HINSTANCE hinst, HWND hwnd, bool dinput)
+@@ -288,7 +288,7 @@ bool CXMouse::Init(ISystem *pSystem)
+ ///////////////////////////////////////////
+ void CXMouse::Update(bool bPrevFocus)
+ {
+-#ifdef WIN32	
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ #ifndef _XBOX
+ 	
+ 	if (m_dinput)
+@@ -899,7 +899,7 @@ void CXMouse::ClearKeyState()
+ ///////////////////////////////////////////	
+ bool CXMouse::Acquire()
+ {
+-#ifdef WIN32	
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ #ifndef _XBOX
+ 	if (m_dinput)
+ 	{
+@@ -917,7 +917,7 @@ bool CXMouse::Acquire()
+ ///////////////////////////////////////////
+ bool CXMouse::UnAcquire()
+ {
+-#ifdef WIN32	
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ #ifndef _XBOX
+ 	if (m_dinput)
+ 	{
+@@ -954,7 +954,7 @@ int CXMouse::XKEY2IDX(int nKey)
+ ///////////////////////////////////////////
+ bool CXMouse::MouseDown(int p_numButton)
+ {
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	return ((m_Events[XKEY2IDX(p_numButton)] & 0x80) !=0);
+ #endif
+ 
+@@ -1043,7 +1043,7 @@ bool CXMouse::MouseDown(int p_numButton)
+ ///////////////////////////////////////////
+ bool CXMouse::MousePressed(int p_numButton)
+ {
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	int nIdx=XKEY2IDX(p_numButton);
+ 	return ((m_Events[nIdx] & 0x80) !=0) &&((m_oldEvents[nIdx] & 0x80) ==0);
+ #endif
+@@ -1138,7 +1138,7 @@ bool CXMouse::MouseDblClick(int p_numButton)
+ ///////////////////////////////////////////
+ bool CXMouse::MouseReleased(int p_numButton)
+ {
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	int nIdx=XKEY2IDX(p_numButton);
+ 	return ((m_Events[nIdx] & 0x80) ==0) &&((m_oldEvents[nIdx] & 0x80) !=0);
+ #endif
+@@ -1256,6 +1256,19 @@ bool CXMouse::GetOSKeyName(int nKey, wchar_t *szwKeyName, int iBufSize)
+ 
+ 		wchar_t szwMyKeyName[256]={0};
+ 
++#if defined(LINUX)   // standard swprintf: buffer size argument, %s for a narrow string
++		switch(nKey)
++		{
++		case XKEY_MWHEEL_UP:
++			swprintf(szwMyKeyName, 256, L"%s Up", dido.tszName);
++			break;
++		case XKEY_MWHEEL_DOWN:
++			swprintf(szwMyKeyName, 256, L"%s Down", dido.tszName);
++			break;
++		default:
++			swprintf(szwMyKeyName, 256, L"%s", dido.tszName);
++		}
++#else
+ 		switch(nKey)
+ 		{
+ 		case XKEY_MWHEEL_UP:
+@@ -1267,6 +1280,7 @@ bool CXMouse::GetOSKeyName(int nKey, wchar_t *szwKeyName, int iBufSize)
+ 		default:
+ 			swprintf(szwMyKeyName, L"%S", dido.tszName);
+ 		}
++#endif
+ 
+ 		wcsncpy(szwKeyName, szwMyKeyName, iBufSize);
+ 
+diff --git a/CryInput/XMouse.h b/CryInput/XMouse.h
+index 7688d17..2b9da07 100644
+--- a/CryInput/XMouse.h
++++ b/CryInput/XMouse.h
+@@ -39,7 +39,7 @@ public:
+ 
+ 	class CInput* m_pInput;
+ 	
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	bool	Init(ISystem *pSystem,LPDIRECTINPUT8 &g_pdi,HINSTANCE hinst,HWND hwnd,bool dinput);
+ #else
+ 	
+@@ -120,7 +120,7 @@ private:
+ 	void CapDeltas(float cap);
+ 	void SmoothDeltas(float accel,float decel=0.0f);
+ 	
+-#ifdef WIN32
++#if defined(WIN32) || defined(LINUX)   // LINUX: DirectInput 8 on SDL2 (LinuxPort/compat/include/dinput.h)
+ 	LPDIRECTINPUTDEVICE8     m_pMouse;	
+ #else
+ 	void  *					m_pMouse;
+diff --git a/CrySystem/SystemInit.cpp b/CrySystem/SystemInit.cpp
+index 34cff5f..ae59ca9 100644
+--- a/CrySystem/SystemInit.cpp
++++ b/CrySystem/SystemInit.cpp
+@@ -67,6 +67,7 @@ extern HMODULE gDLLHandle;
+ #		define DLL_FONT					"cryfont.so"
+ #		define DLL_3DENGINE			"cry3dengine.so"
+ #		define DLL_NULLRENDERER	"xrendernull.so"
++#		define DLL_VKRENDERER	"xrendervk.so"
+ #else
+ #	define DLL_SOUND				"CrySoundSystem.dll"
+ #	define DLL_NETWORK			"CryNetwork.dll"
+@@ -93,7 +94,13 @@ bool CSystem::OpenRenderLibrary(const char *t_rend)
+ 
+   int nRenderer = R_DX9_RENDERER;
+ #if defined(LINUX)
+-	return OpenRenderLibrary(R_NULL_RENDERER);
++	// Linux has two renderers: NULL (dedicated server, headless) and Vulkan.
++	// Any other r_Driver value (Auto, Direct3D9, OpenGL from an old
++	// system.cfg) selects Vulkan.
++	if (stricmp(t_rend, "NULL") == 0)
++		return OpenRenderLibrary(R_NULL_RENDERER);
++	GetILog()->LogToFile("System: Using Vulkan renderer...");
++	return OpenRenderLibrary(R_VK_RENDERER);
+ #else
+   if (stricmp(t_rend, "NULL") != 0)
+   {
+@@ -160,7 +167,8 @@ bool CSystem::OpenRenderLibrary(int type)
+   type = R_DX8_RENDERER;
+ #endif
+ #if defined(LINUX)
+-	type = R_NULL_RENDERER;
++	if (type != R_NULL_RENDERER)
++		type = R_VK_RENDERER;
+ #endif
+ 
+ 	static int test_int = 0;
+@@ -185,6 +193,11 @@ bool CSystem::OpenRenderLibrary(int type)
+   else
+   if (type == R_NULL_RENDERER)
+     strcpy(libname, DLL_NULLRENDERER);
++#if defined(LINUX)
++	else
++	if (type == R_VK_RENDERER)
++		strcpy(libname, DLL_VKRENDERER);
++#endif
+ 	else
+ 	{
+ 		Error("No renderer specified");
+@@ -722,8 +735,8 @@ bool CSystem::InitPhysics()
+ /////////////////////////////////////////////////////////////////////////////////
+ bool CSystem::InitMovieSystem()
+ {
+-#if !defined(LINUX)
+-#ifdef WIN32
++#if 1	// was !defined(LINUX): the Linux client loads crymovie.so like Windows
++#if defined(WIN32) || defined(LINUX)
+ 	m_dll.hMovie = LoadDLL(DLL_MOVIE);
+ 	if(!m_dll.hMovie)
+ 		return false;
+@@ -1259,7 +1272,16 @@ bool CSystem::Init( const SSystemInitParams &params )
+ 	//if (!params.bPreview)
+ 	{
+ #if defined(LINUX)
+-		CryLogAlways("MovieSystem initialization skipped for Linux dedicated server");
++		// Crytek's Linux build was only the dedicated server; the client
++		// needs the movie system for in-game cutscenes.
++		if (m_bDedicatedServer)
++			CryLogAlways("MovieSystem initialization skipped for Linux dedicated server");
++		else
++		{
++			CryLogAlways("MovieSystem initialization");
++			if (!InitMovieSystem())
++				return false;
++		}
+ #else
+ 		CryLogAlways("MovieSystem initialization");
+ 		if (!InitMovieSystem())
+diff --git a/RenderDll/Common/Textures/TexMan.cpp b/RenderDll/Common/Textures/TexMan.cpp
+index 6c88ceb..e814cb2 100644
+--- a/RenderDll/Common/Textures/TexMan.cpp
++++ b/RenderDll/Common/Textures/TexMan.cpp
+@@ -126,6 +126,21 @@ CTexMan::CTexMan()
+   m_pProcessedTexture2 = NULL;
+   m_nPhaseProcessingTextures = 0;
+   m_nCustomMip = 0;
++  // Same problem for the environment-map slots: Shutdown() releases every
++  // slot, but only some are filled (8 of the 16 m_CustomCMaps), so the rest
++  // held garbage and shutdown crashed in Release builds.
++  int i;
++  for (i=0; i<MAX_ENVLIGHTCUBEMAPS; i++)
++    m_EnvLCMaps[i].m_Tex = NULL;
++  for (i=0; i<MAX_ENVCUBEMAPS; i++)
++    m_EnvCMaps[i].m_Tex = NULL;
++  for (i=0; i<MAX_ENVTEXTURES; i++)
++    m_EnvTexts[i].m_Tex = NULL;
++  for (i=0; i<16; i++)
++  {
++    m_CustomCMaps[i].m_Tex = NULL;
++    m_CustomTextures[i].m_Tex = NULL;
++  }
+ }
+ 
+ void CTexMan::Shutdown()
+diff --git a/RenderDll/XRenderNULL/NULL_System.cpp b/RenderDll/XRenderNULL/NULL_System.cpp
+index fb19806..4658ca9 100644
+--- a/RenderDll/XRenderNULL/NULL_System.cpp
++++ b/RenderDll/XRenderNULL/NULL_System.cpp
+@@ -146,7 +146,14 @@ DLL_EXPORT IRenderer* PackageRenderConstructor(int argc, char* argv[], SCryRende
+ #ifdef DEBUGALLOC
+ #undef new
+ #endif
++#if defined(XRENDERVK)
++  // Linux port: the same module sources built as xrendervk.so make the
++  // Vulkan renderer (LinuxPort/src/render_vk), which derives from this one.
++  extern CRenderer *CreateVulkanRenderer();
++  CRenderer *rd = CreateVulkanRenderer();
++#else
+   CRenderer *rd = (CRenderer *) (new CNULLRenderer());
++#endif
+ #ifdef DEBUGALLOC
+ #define new DEBUG_CLIENTBLOCK
+ #endif

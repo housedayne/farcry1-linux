@@ -8,14 +8,17 @@ the Far Cry source code or any game files. To use it you need:
 * your own copy of the Far Cry 1 source tree (`Far-Cry-1-Source-Full`), and
 * a legally owned copy of the game for its data files.
 
-**Status: not playable yet.** The dedicated server runs on Linux: it loads
-the multiplayer map `mp_cliffside` from the retail game data and keeps it
-running headless (no graphics, no AI characters). Graphics, input and audio
-come next.
+**Status: not playable yet.**
+
+* The dedicated server runs: it loads the multiplayer map `mp_cliffside` from
+  the retail game data and keeps it running headless.
+* The game client starts and shows the main menu through the new Vulkan
+  renderer, with keyboard and mouse. Levels do not render yet (the 3D part
+  of the renderer is next), and there is no sound.
 
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
-rates, visual upgrades). The renderer is being written new, on OpenGL 3.3+, so
-it can carry those upgrades later. See [LinuxPort/README.md](LinuxPort/README.md)
+rates, visual upgrades). The renderer is written new, on Vulkan, so it can
+carry those upgrades later. See [LinuxPort/README.md](LinuxPort/README.md)
 for module-by-module status and the full roadmap.
 
 ## Contents
@@ -29,7 +32,13 @@ for module-by-module status and the full roadmap.
 
 ## Build
 
-Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13).
+Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13),
+SDL2, the Vulkan headers and loader, glslang and zlib:
+
+```sh
+sudo pacman -S git cmake gcc sdl2 vulkan-headers vulkan-icd-loader glslang zlib   # Arch, CachyOS
+sudo apt install git cmake g++ libsdl2-dev libvulkan-dev glslang-tools zlib1g-dev # Debian, Ubuntu
+```
 
 ```sh
 git clone <this repository> farcry1-linux
@@ -47,6 +56,20 @@ the previous one, so a tree patched by an earlier version of this repository
 can be updated by running `apply.sh` again. `apply.sh` refuses to touch a
 tree the patches do not match. Back up your tree first if you want to keep
 an unpatched copy.
+
+## Running the game client
+
+```sh
+cp build/bin/*.so build/bin/farcry /path/to/FarCry/bin64linux/
+/path/to/FarCry/bin64linux/farcry
+```
+
+`/path/to/FarCry` is your game installation; it needs to be complete
+(including `FCData/Textures.pak` and `Languages/`). The resolution and
+window mode come from the game's `system.cfg` (`r_Width`, `r_Height`,
+`r_Fullscreen`). A Vulkan 1.3 driver is required (current Mesa or NVIDIA
+drivers). Testing options are listed in
+[LinuxPort/README.md](LinuxPort/README.md#running-the-game-client).
 
 ## Running the dedicated server
 
@@ -75,9 +98,11 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
   release, including its core. A stand-in AI module with no AI behaviour is
   built instead, which is enough for multiplayer maps; single-player needs
   the AI found or rebuilt.
-* **Renderer, input, audio, video** still use Windows-only APIs or closed
-  libraries (Direct3D/wgl, DirectInput, Crytek's FMOD-based sound library,
-  Bink) and need new backends.
+* **3D renderer:** the Vulkan renderer draws menus, text and textures; the
+  game world (terrain, objects, characters, effects) is the next step.
+* **Audio and video** use closed Windows libraries (Crytek's FMOD-based
+  sound library, Bink, DivX) and need new backends (OpenAL, open video
+  decoders).
 
 ## License
 

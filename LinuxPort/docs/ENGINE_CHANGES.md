@@ -129,3 +129,52 @@ alone. Windows builds are unaffected (NTFS is case-insensitive and accepts `/`).
   folder). Previously the module path came from the current directory with
   ~150 lines of `$PATH`/symlink fallbacks.
 * `CopyPunkBusterFiles()` compiled only when PunkBuster is enabled.
+
+## Game client (patch 0003)
+
+Crytek's Linux build was only the dedicated server, so several client parts
+were compiled out on Linux.
+
+* **Input** (`CryInput/`): the DirectInput code paths, guarded by `WIN32`,
+  now also build on Linux (`#if defined(WIN32) || defined(LINUX)`) against
+  `LinuxPort/compat/include/dinput.h`, whose DirectInput 8 subset is
+  implemented on SDL2 by `LinuxPort/src/input_sdl/dinput_sdl.cpp`.
+  `Joystick.cpp` (Win32 multimedia joystick API) is replaced by a stub;
+  gamepads will come through SDL. Small compile fixes: `<algorithm>` for
+  `std::find`; Linux `swprintf` takes a buffer size; an MSVC 6 `for`-scope
+  variable.
+* **Renderer selection** (`IRenderer.h`, `SystemInit.cpp`): new
+  `R_VK_RENDERER`. On Linux every `r_Driver` value except `NULL` opens
+  `xrendervk.so` (the configs from Windows installs say `Direct3D9`).
+* **Vulkan renderer hook** (`XRenderNULL/NULL_System.cpp`): when the NULL
+  renderer's sources are built as `xrendervk.so` (`XRENDERVK` defined), the
+  module constructor creates `CVKRenderer` (`LinuxPort/src/render_vk/`,
+  derived from `CNULLRenderer`). The NULL renderer itself is unchanged.
+* **Movie system** (`SystemInit.cpp`, `CryGame/Game.cpp`, `XSystemClient.cpp`,
+  `XSystemServer.cpp`, `GameLoading.cpp`): `crymovie.so` is loaded on Linux
+  for the client (still skipped for the dedicated server), and CryGame's
+  `#if !defined(LINUX)` blocks around it are removed: the movie user (camera
+  and sound hooks for cutscenes), sequence reset, pause and subtitle calls.
+* **Saving with no movie system** (`GameLoading.cpp`): saving and loading
+  used `GetIMovieSystem()` without a NULL check; it is NULL on a dedicated
+  server. Guarded (all platforms).
+* **Frame limiter** (`Game.cpp`): the `Sleep` for `g_maxfps` was compiled out
+  on Linux, so a frame cap made the game busy-wait. It now sleeps as on
+  Windows.
+* **Surface materials** (`XSurfaceMgr.cpp`): `mat_default` and `mat_water`
+  are loaded on Linux too, as on Windows (this was skipped on Linux).
+* **Wide strings** (`StringTableMgr.cpp`), bugs in Crytek's Linux code:
+  * `AppendToUnicodeString` used `swprintf(L"%S", char*)`. Windows' wide
+    printf reads `%S` as a narrow string; glibc reads it as a wide one, so
+    every UI string not in the string table came out as garbage. Now widened
+    byte by byte, as Windows did for the Latin-1 script text.
+  * `AppendToAsciiString` passed a narrow string to `sprintf("%S")`, which
+    expects a wide string on both systems. Now a plain copy on Linux.
+  * String-table text (UTF-8 XML) went through `mbstowcs`, which depends on
+    the process locale ("C", ASCII only, unless changed). Replaced by an
+    explicit UTF-8 decoder.
+* **Texture manager shutdown** (`RenderDll/Common/Textures/TexMan.cpp`), a
+  bug in the original engine: `Shutdown()` releases all 16 custom cube-map
+  slots but only 8 are ever filled; the rest held garbage, and Release
+  builds crashed on quit. The constructor now clears every environment-map
+  slot, like the texture pointers fixed for milestone 1.

@@ -3,12 +3,23 @@
 Native 64-bit Linux build of the Far Cry 1 engine from this source release.
 **Not playable yet.** The dedicated server runs on Linux: it loads the
 multiplayer level `mp_cliffside` from the retail game data and keeps running
-it headless (NULL renderer, no AI characters). Graphics, input and audio for
-the client still have to be ported (see the roadmap below).
+it headless (NULL renderer, no AI characters). The game client starts, opens
+a window and draws its 2D layer (menus, console, fonts, textures) through the
+new Vulkan renderer, with keyboard and mouse through SDL2. The 3D world,
+sound and video are next (see the roadmap below).
 
 ## Build
 
-Requirements: Linux x86-64, CMake 3.20+, GCC 9+ (tested with GCC 13).
+Requirements: Linux x86-64, CMake 3.20+, GCC 9+ (tested with GCC 13),
+SDL2, the Vulkan headers and loader, glslang (shader compiler) and zlib.
+
+```sh
+sudo pacman -S cmake gcc sdl2 vulkan-headers vulkan-icd-loader glslang zlib   # Arch, CachyOS
+sudo apt install cmake g++ libsdl2-dev libvulkan-dev glslang-tools zlib1g-dev # Debian, Ubuntu
+```
+
+Running the client also needs a Vulkan 1.3 driver (Mesa or NVIDIA's; any GPU
+from roughly 2016 on).
 
 ```sh
 cmake -S LinuxPort -B build -DCMAKE_BUILD_TYPE=Release
@@ -19,14 +30,15 @@ LinuxPort/tools/check_symbols.sh build/bin     # every module's imports are sati
 
 Everything lands in `build/bin/`: the engine modules (`crysystem.so`,
 `cryphysics.so`, …, lowercase, as the engine's Linux code loads them),
-`libfarcry_winbase.so`, the `farcry_server` executable and the tests.
+`libfarcry_winbase.so`, the Vulkan renderer `xrendervk.so`, the `farcry`
+client and `farcry_server` executables, and the tests.
 
 Options:
 
 | Option | Default | |
 |---|---|---|
 | `FARCRY_BUILD_ENGINE` | ON | Engine modules and server. OFF builds only the platform libraries and tests. |
-| `FARCRY_BUILD_CLIENT_MODULES` | OFF | CryInput and CrySoundSystem. They do not build yet (DirectInput, closed FMOD-based library). |
+| `FARCRY_BUILD_CLIENT_MODULES` | OFF | CrySoundSystem. It does not build yet (closed FMOD-based library); the client runs silent. |
 | `FARCRY_LEGACY_WARNINGS` | OFF | Show compiler warnings for the original engine code (thousands). |
 
 ## Running the dedicated server
@@ -59,6 +71,37 @@ The server needs these files from a retail installation: `FCData/Scripts.pak`,
 `Textures1.pak`, `Textures2.pak` and the level folder. It does not use music,
 sounds or the large texture pak.
 
+## Running the game client
+
+Same layout as the server: copy everything into `bin64linux/` inside the
+game folder and start `farcry`.
+
+```sh
+cp build/bin/*.so build/bin/farcry /path/to/FarCry/bin64linux/
+/path/to/FarCry/bin64linux/farcry
+```
+
+It reads the resolution and window mode from the game's `system.cfg`
+(`r_Width`, `r_Height`, `r_Fullscreen`); fullscreen uses the desktop
+resolution. Any `r_Driver` setting other than `NULL` selects the Vulkan
+renderer. The client needs the whole installation, including
+`FCData/Textures.pak` and `Languages/` (fonts and menu text).
+
+What works at this stage: the main menu with its text and images, the
+console, mouse and keyboard. A level does not render yet (the 3D renderer is
+the next step), and there is no sound.
+
+For testing, these environment variables are read by the renderer:
+
+| Variable | |
+|---|---|
+| `FC_VK_VALIDATION=1` | Enable the Vulkan validation layer; messages go to `log.txt` and the terminal. |
+| `FC_SCREENSHOT_FRAMES=60,300` | Save those frames as PNG files. |
+| `FC_SCREENSHOT_DIR=dir` | Where to save them (default: the game folder). |
+| `FC_QUIT_AFTER_FRAMES=n` | Quit after `n` frames. |
+| `FC_VK_DEVICE=i` | Use the `i`th Vulkan device instead of the first discrete GPU. |
+| `FC_VK_TEST_TEXTURE=path` | Draw that game texture over the menu (checks the texture loader). |
+
 ## Module status
 
 | Module | Builds | Notes |
@@ -74,16 +117,18 @@ sounds or the large texture pak.
 | CryNetwork | yes | Ubi.com (`NOT_USE_UBICOM_SDK`) and PunkBuster disabled |
 | CryGame | yes | |
 | XRenderNULL | yes | No JPEG export in 64-bit builds (as on Windows x64) |
+| XRenderVK | yes, 2D | New Vulkan renderer (`src/render_vk/`): window, textures, menus, fonts; 3D world next |
+| CryInput | yes | DirectInput 8 provided on SDL2 (`src/input_sdl/`); no gamepad yet |
+| farcry | yes | Client launcher (`src/launcher/`), replaces `FARCRY/Main.cpp`'s `WinMain` |
 | farcry_server | yes | Crytek's Linux dedicated-server `main()` |
 | CryAISystem | stand-in | 13 of its 21 source files are missing; a no-op AI module is built instead (see below) |
-| CryInput | no | DirectInput 8; needs an SDL2 backend |
 | CrySoundSystem | no | Links Crytek's closed `crysound` (FMOD 3) library; needs an OpenAL backend |
-| XRenderOGL | not attempted | OpenGL renderer (≈60k lines), uses wgl, Cg and NVIDIA-only extensions |
-| Launcher (`FARCRY/Main.cpp`) | not attempted | Windows client `WinMain` |
+| XRenderD3D9, XRenderOGL | not built | Windows renderers; used as the reference for the Vulkan renderer |
 
 "Builds" means it compiles and links, and `check_symbols.sh` finds no
-unresolved imports. Tested at run time: the dedicated server loading
-`mp_cliffside` (FFA) from the Steam release of the game.
+unresolved imports. Tested at run time with the Steam release of the game:
+the dedicated server loading `mp_cliffside` (FFA), and the client reaching
+the main menu (Mesa llvmpipe, Vulkan validation layer clean).
 
 ### Missing AI source
 
@@ -111,8 +156,13 @@ have no AI characters. Single-player needs the real AI.
   layer (executable path, XDG data directory, cached case-insensitive path
   resolution, `SharedLibrary`).
 * `compat/include/` — stand-ins for MSVC-only headers (`<io.h>`,
-  `<direct.h>`), searched after the system headers.
-* `tests/` — `platform_tests` and `winbase_tests`. They do not use `assert`,
+  `<direct.h>`, the DirectInput 8 subset in `<dinput.h>`), searched after
+  the system headers.
+* `src/launcher/` — the `farcry` client executable.
+* `src/input_sdl/` — DirectInput 8 on SDL2 for CryInput.
+* `src/render_vk/` — the Vulkan renderer (see "Renderer design" below).
+* `src/null_ai/` — the stand-in AI module.
+* `tests/` — `platform_tests`, `winbase_tests` and `dinput_tests`. They do not use `assert`,
   so they also check in Release builds. Both are clean under
   AddressSanitizer/UBSan and ThreadSanitizer.
 * `tools/` — `gen_module_lists.py`, `fix_includes.py`, `check_symbols.sh`.
@@ -130,6 +180,40 @@ have no AI characters. Single-player needs the real AI.
 * `QueueUserAPC` only queues to the calling thread.
 * Thread priorities are ignored (raising them needs privileges on Linux).
 
+## Known limitations of the client so far
+
+* The renderer draws the 2D layer only. Texture formats used by the 3D world
+  (bump and DSDT maps, cube and 3D textures) are skipped with a warning.
+* No gamma control yet (`r_Gamma`), no anti-aliasing, no anisotropic
+  filtering yet.
+* Text input: keys are translated with a US layout; AltGr characters and
+  dead keys are not supported yet.
+* No clipboard in text fields (it used the Win32 clipboard).
+* Each texture has its own GPU allocation; a level's thousands of textures
+  will need a sub-allocator (planned with the 3D renderer).
+
+## Renderer design
+
+`xrendervk.so` is built from the NULL renderer's sources plus
+`src/render_vk/`. `CVKRenderer` derives from `CNULLRenderer`, which already
+does the engine-side work every renderer shares (shader scripts, texture
+bookkeeping, render pipeline state); the Vulkan class adds the window, the
+device, real textures and drawing. Only one engine file changes for it (the
+module constructor).
+
+* Vulkan 1.3: dynamic rendering, synchronization2, a timeline semaphore for
+  every submit, push descriptors. Two frames in flight.
+* Textures arrive in the D3D9 layouts the engine already produces (BGRA,
+  DXT1/3/5 as BC1/2/3, 8-bit alpha, …) and are uploaded through a staging
+  batch submitted ahead of each frame; mipmaps missing from the file are
+  generated on the GPU.
+* D3D9 state (`GS_*` blend, depth, alpha test, colour masks) maps to cached
+  pipelines plus dynamic state. The viewport is flipped so the engine's D3D
+  matrices work unchanged.
+* The 2D calls (`Draw2dImage`, fonts, dynamic vertex buffers) follow the
+  D3D9 renderer's code, including its texture coordinates and colour
+  packing.
+
 ## Roadmap
 
 The aim is first a faithful port (the game running on Linux as it did on
@@ -140,11 +224,13 @@ redone later, it is done the modern way now.
    files, server entry point.
 2. **Milestone 1** (done): a level loads and runs headless (NULL renderer).
 3. **Parallel tracks:**
-   * **Renderer:** a new OpenGL 3.3+ renderer with GLSL shaders, recreating
-     the original look first. The 2004 OpenGL renderer (`XRenderOGL`,
-     NVIDIA-only extensions, Cg) is used as a reference, not revived.
-   * SDL2 window and input, OpenAL audio, cutscene video (Bink), client
-     launcher.
+   * **Renderer:** a new Vulkan renderer, recreating the original look
+     first. The D3D9 and 2004 OpenGL renderers are the reference. Done:
+     window, device, textures, the 2D layer (menus, fonts, console).
+     Next: the 3D world (terrain, objects, characters, shaders, water,
+     shadows, effects).
+   * Done: SDL2 window and input, client launcher. Still to do: OpenAL
+     audio, cutscene video (Bink/DivX), gamepads.
    * AI: the missing source has to be found or the AI rebuilt for
      single-player.
    * Networking: LAN and direct-IP play. Internet play (Ubisoft's master

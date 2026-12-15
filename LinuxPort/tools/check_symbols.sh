@@ -22,7 +22,14 @@ for f in "$bin"/*.so "$bin"/farcry_server; do
   # Undefined, excluding versioned system symbols (glibc, libstdc++, libgcc)
   # and weak references.
   nm -D --undefined-only "$f" | awk '$1 == "U" {print $2}' | grep -v '@' | sort -u > "$tmp/undef"
-  comm -23 "$tmp/undef" "$tmp/defined" > "$tmp/missing"
+  # Plus what the module's own linked libraries (SDL2, Vulkan, zlib...) define.
+  cp "$tmp/defined" "$tmp/have"
+  LD_LIBRARY_PATH="$bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$f" 2>/dev/null |
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' | while read -r lib; do
+      nm -D --defined-only "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//'
+    done >> "$tmp/have"
+  sort -u -o "$tmp/have" "$tmp/have"
+  comm -23 "$tmp/undef" "$tmp/have" > "$tmp/missing"
   n=$(wc -l < "$tmp/missing")
   if [ "$n" -gt 0 ]; then
     status=1
