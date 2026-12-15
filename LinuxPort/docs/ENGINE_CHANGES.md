@@ -272,3 +272,28 @@ Port changes:
   lowercase folder that did not exist next to the real one, the open failed,
   and the binary shader cache code then used the missing file handle (crash
   loading the player model).
+
+## Shaders from the game's own cache (patch 0007)
+
+The renderer compiled its shaders at run time with Microsoft's fxc and NVIDIA's
+cgc, and kept the results in `Shaders/Cache/` (text listings `.cgps`/`.cgvp`,
+hand-tuned assembly `.cgasm`, binary caches `.cgbin`). The Steam release ships
+that folder. Compiling the same sources with vkd3d gave visibly different
+results on NVIDIA's code paths (red vegetation under shadow maps, black
+terrain on the Shader Model 2 path, wrong water), so the original compilers'
+output is now used where it exists, and vkd3d only for shaders the cache lacks.
+
+* `LinuxPort/src/d3dx9/d3d9_asm.cpp`: a Direct3D 9 shader assembler (vs/ps
+  1.x-3.0), used by `D3DXAssembleShader`. Checked against all 626 D3D9
+  listings of the Steam release's cache with `tools/asm_roundtrip.cpp`:
+  every instruction matches vkd3d's disassembly of the result.
+* `RenderDll/Common/ResFile.h`: `SFileResHeader::ofs_first` is 4 bytes on
+  Linux, as in the 32-bit Windows files (`long` is 8 bytes on 64-bit Linux),
+  so `.cgbin` files written on Windows can be read.
+* `ShaderCore.cpp` (`CShader::ImportCacheFiles`), `D3DCGPShader.cpp`,
+  `D3DCGVProgram.cpp`: on first use, a shader's cache entries are copied from
+  the game folder's `Shaders/Cache/` to the user's cache; the engine then
+  works with the copy (the game folder stays untouched). The source-file time
+  check is skipped on Linux (copied files cannot carry the source's time and
+  `SetFileTime` is a no-op); the compiler version line is still checked. The
+  user cache folder is now `shaders-d3d9-2`.

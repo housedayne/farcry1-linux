@@ -138,6 +138,8 @@ HRESULT D3DXCreateBuffer(DWORD size, LPD3DXBUFFER *buffer)
   return D3D_OK;
 }
 
+bool FcAssembleShader(const char *text, size_t len, std::vector<uint32_t> &bytecode, std::string &error);
+
 char *FcCompileShader(const char *source, const char *profile, const char *entry, bool cgStyle, bool rowMajor,
                       int cgcDefine, char **errors)
 {
@@ -308,9 +310,19 @@ HRESULT D3DXAssembleShader(const char *src, UINT len, const D3DXMACRO *, LPD3DXI
     return D3D_OK;
   }
 
-  // Hand-written assembly (one shader in the game: a ps.1.0 effect).
-  static const char msg[] = "D3DXAssembleShader: assembling hand-written shader assembly is not supported on Linux yet";
+  // Shader assembly: the listings fxc and cgc wrote on Windows (shader
+  // caches in the game folder), hand-tuned .cgasm files and the one
+  // hand-written effect shader. See d3d9_asm.cpp.
+  std::vector<uint32_t> code;
+  std::string err;
+  if (FcAssembleShader(text.c_str(), text.size(), code, err))
+  {
+    if (shader)
+      *shader = MakeBuffer(code.data(), code.size() * 4);
+    return D3D_OK;
+  }
+  err = "D3DXAssembleShader: " + err;
   if (errors)
-    *errors = MakeBuffer(msg, sizeof(msg));
+    *errors = MakeBuffer(err.c_str(), err.size() + 1);
   return D3DXERR_INVALIDDATA;
 }

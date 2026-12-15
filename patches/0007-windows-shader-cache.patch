@@ -1,0 +1,153 @@
+diff --git a/RenderDll/Common/ResFile.h b/RenderDll/Common/ResFile.h
+index b6ad73a..d40798f 100644
+--- a/RenderDll/Common/ResFile.h
++++ b/RenderDll/Common/ResFile.h
+@@ -31,8 +31,8 @@ struct SFileResHeader
+   int  ver;
+   uint optimize_mode;
+   int num_files;
+-#ifdef PS2
+-  int ofs_first;
++#if defined(PS2) || defined(LINUX)
++  int ofs_first;    // Linux port: 4 bytes as in the 32-bit Windows files (long is 8 bytes here)
+ #else  
+   long ofs_first;
+ #endif  
+diff --git a/RenderDll/Common/Shaders/CShader.h b/RenderDll/Common/Shaders/CShader.h
+index a9dabd3..6cb1466 100644
+--- a/RenderDll/Common/Shaders/CShader.h
++++ b/RenderDll/Common/Shaders/CShader.h
+@@ -191,6 +191,11 @@ public:
+ 
+   char m_ShadersPath[2][128];
+   char m_ShadersCache[128];
++#if defined(LINUX) && !defined(NULL_RENDERER)
++  // Linux port: copies a shader cache entry written on Windows (the game
++  // folder's Shaders/Cache) into the user's cache on first use. See ShaderCore.cpp.
++  void ImportCacheFiles(const char *szCachePath);
++#endif
+   char *m_ModelsPath;
+   char *m_TexturesPath;
+   char *m_SystemPath;
+diff --git a/RenderDll/Common/Shaders/ShaderCore.cpp b/RenderDll/Common/Shaders/ShaderCore.cpp
+index 37bafad..87eadcd 100644
+--- a/RenderDll/Common/Shaders/ShaderCore.cpp
++++ b/RenderDll/Common/Shaders/ShaderCore.cpp
+@@ -735,7 +735,7 @@ void CShader::mfInit (void)
+     // keeps the Steam folder untouched. Bump the number when the shader
+     // compiler's output changes.
+     {
+-      static const char *kCacheName = "farcry1-linux/shaders-d3d9-1/";
++      static const char *kCacheName = "farcry1-linux/shaders-d3d9-2/";
+       char base[128] = "";
+       const char *xdg = getenv("XDG_CACHE_HOME");
+       const char *home = getenv("HOME");
+@@ -2782,6 +2782,58 @@ static void sConvert(const char *Path)
+   iSystem->GetIPak()->FindClose (handle);
+ }
+ 
++#if defined(LINUX) && !defined(NULL_RENDERER)
++// Linux port: the game ships (or Windows wrote) compiled shaders in the game
++// folder's Shaders/Cache: fxc/cgc listings (.cgps/.cgvp, assembled by
++// D3DXAssembleShader), hand-tuned assembly (.cgasm) and binary caches
++// (.cgbin). They are the original compilers' output, so they are used in
++// preference to compiling with vkd3d. The game folder is never written to:
++// on first use an entry is copied to the user's cache (m_ShadersCache) and
++// the engine works with the copy from then on.
++static void sImportCacheFile(const char *dst, const char *rel)
++{
++  string probe(dst);
++  if (getFilenameNoCase(dst, probe))
++    return;                                   // already in the user's cache
++  string src = string("Shaders/Cache/") + rel;
++  if (!getFilenameNoCase(src.c_str(), src))
++    return;                                   // not in the game's cache
++  FILE *in = fopen(src.c_str(), "rb");
++  if (!in)
++    return;
++  FILE *out = fopen(dst, "wb");
++  if (out)
++  {
++    char buf[65536];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
++      fwrite(buf, 1, n, out);
++    fclose(out);
++  }
++  fclose(in);
++}
++
++void CShader::ImportCacheFiles(const char *szCachePath)
++{
++  size_t prefix = strlen(m_ShadersCache);
++  if (strncmp(szCachePath, m_ShadersCache, prefix))
++    return;
++  // The entry itself and the other forms of the same shader.
++  string path(szCachePath);
++  string base = path;
++  size_t dot = base.rfind('.');
++  size_t slash = base.rfind('/');
++  if (dot != string::npos && (slash == string::npos || dot > slash))
++    base = base.substr(0, dot);
++  const char *exts[] = {NULL, ".cgasm", ".cgbin"};
++  for (int i = 0; i < 3; i++)
++  {
++    string p = exts[i] ? base + exts[i] : path;
++    sImportCacheFile(p.c_str(), p.c_str() + prefix);
++  }
++}
++#endif
++
+ bool CShader::PackCache()
+ {
+   sConvert("Shaders\\Cache\\CGPShaders\\");
+diff --git a/RenderDll/XRenderD3D9/D3DCGPShader.cpp b/RenderDll/XRenderD3D9/D3DCGPShader.cpp
+index 7cbac79..5e0613b 100644
+--- a/RenderDll/XRenderD3D9/D3DCGPShader.cpp
++++ b/RenderDll/XRenderD3D9/D3DCGPShader.cpp
+@@ -1436,6 +1436,9 @@ bool CCGPShader_D3D::mfActivate()
+       bUseACIICache = false;
+     mfGetDstFileName(namedst, 256, bUseACIICache);
+     StripExtension(namedst, namedst1);
++#if defined(LINUX)
++    gRenDev->m_cEF.ImportCacheFiles(namedst);   // Linux port: use the game's Windows-compiled cache entries
++#endif
+     // Use binary cache files for PS30 and PS20b shaders
+     if (!bUseACIICache)
+     {
+@@ -1480,8 +1483,10 @@ bool CCGPShader_D3D::mfActivate()
+           statussrc = iSystem->GetIPak()->FOpen(namesrc, "r");
+           writetimesrc = iSystem->GetIPak()->GetModificationTime(statussrc);
+           writetimedst = iSystem->GetIPak()->GetModificationTime(statusdst);;
++#if !defined(LINUX)	// Linux port: file times cannot match (SetFileTime is a no-op; entries copied from the game folder); the version line is still checked
+           if (CompareFileTime(&writetimesrc, &writetimedst) != 0)
+             bCreate = true;
++#endif
+           iSystem->GetIPak()->FGets(strVer0, 128, statusdst);
+           if (strcmp(strVer, strVer0))
+             bCreate = true;
+diff --git a/RenderDll/XRenderD3D9/D3DCGVProgram.cpp b/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
+index daa3579..4ab1c2f 100644
+--- a/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
++++ b/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
+@@ -2396,6 +2396,9 @@ bool CCGVProgram_D3D::mfActivate(CVProgram *pPosVP)
+       bUseACIICache = false;
+     mfGetDstFileName(namedst, 256, bUseACIICache);
+     StripExtension(namedst, namedst1);
++#if defined(LINUX)
++    gRenDev->m_cEF.ImportCacheFiles(namedst);   // Linux port: use the game's Windows-compiled cache entries
++#endif
+ 
+     // Use binary cache files for PS30 shaders
+     if (!bUseACIICache)
+@@ -2441,8 +2444,10 @@ bool CCGVProgram_D3D::mfActivate(CVProgram *pPosVP)
+           statussrc = iSystem->GetIPak()->FOpen(namesrc, "r");
+           writetimesrc = iSystem->GetIPak()->GetModificationTime(statussrc);
+           writetimedst = iSystem->GetIPak()->GetModificationTime(statusdst);;
++#if !defined(LINUX)	// Linux port: file times cannot match (SetFileTime is a no-op; entries copied from the game folder); the version line is still checked
+           if (CompareFileTime(&writetimesrc,&writetimedst)!=0)
+             bCreate = true;
++#endif
+           iSystem->GetIPak()->FGets(strVer0, 128, statusdst);
+           if (strcmp(strVer, strVer0))
+             bCreate = true;

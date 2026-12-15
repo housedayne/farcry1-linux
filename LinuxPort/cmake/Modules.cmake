@@ -144,6 +144,7 @@ if(FARCRY_BUILD_D3D9_RENDERER)
     ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3dx9_tex.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3dx9_mesh.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/shader_compile.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3d9_asm.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/cg_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/user32_sdl.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/common/fc_testaids.cpp)

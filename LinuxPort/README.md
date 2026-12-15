@@ -121,8 +121,11 @@ For testing, these environment variables are read by the renderers:
 | `FC_VK_DEVICE=i` | Vulkan renderer: use the `i`th Vulkan device instead of the first discrete GPU. |
 | `FC_VK_TEST_TEXTURE=path` | Vulkan renderer: draw that game texture over the menu. |
 
-Compiled shaders are cached in `~/.cache/farcry1-linux/` (the first start
-of a level is slower while they compile). Deleting that folder is always safe.
+Shaders come from the game's own `Shaders/Cache/` folder where possible: it
+holds what Microsoft's and NVIDIA's shader compilers produced on Windows, and
+the port reads it with its own assembler. Shaders missing from it are compiled
+with vkd3d. Both kinds are kept in `~/.cache/farcry1-linux/`; the game folder
+is never written to. Deleting that folder is always safe.
 
 DXVK's own settings (`DXVK_HUD=fps`, `DXVK_LOG_LEVEL`, a `dxvk.conf` next to
 the game) work as usual.
@@ -214,9 +217,9 @@ have no AI characters. Single-player needs the real AI.
 
 ## Known limitations of the client so far
 
-* D3D9 renderer: one hand-written assembly shader
-  (`CGRCBump_ReflLight_Overlay`) is not supported yet. Cg-era `ps_1_x`
-  shaders are compiled as `ps_2_0`. Not yet checked on a full install:
+* D3D9 renderer: shaders missing from the game's own cache are compiled with
+  vkd3d, whose output can differ from the original compilers' (Cg-era
+  `ps_1_x` shaders become `ps_2_0`). Not yet checked on a full install:
   water, shadows, HDR and the other effects.
 * Vulkan renderer (modernisation): 2D layer only.
 * Text input: keys are translated with a US layout; AltGr characters and
