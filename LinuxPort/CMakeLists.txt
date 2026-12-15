@@ -104,3 +104,22 @@ endif()
 if(FARCRY_BUILD_ENGINE)
   include(cmake/EngineModules.cmake)
 endif()
+
+# Copy the game files into the game's bin64linux folder after every build.
+# -DFARCRY_GAME_DIR=/path/to/FarCry (the folder with FCData/ and Levels/).
+set(FARCRY_GAME_DIR "" CACHE PATH "Game folder: after each build, the game files are copied to its bin64linux/")
+if(FARCRY_BUILD_ENGINE AND FARCRY_GAME_DIR)
+  get_property(_fc_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  set(_fc_deploy_deps)
+  foreach(t ${_fc_targets})
+    get_target_property(_type ${t} TYPE)
+    if(_type MATCHES "MODULE_LIBRARY|SHARED_LIBRARY|EXECUTABLE")
+      list(APPEND _fc_deploy_deps ${t})
+    endif()
+  endforeach()
+  add_custom_target(deploy_to_game ALL
+    COMMAND ${CMAKE_COMMAND} -DFROM=${FARCRY_OUTPUT_DIR} -DTO=${FARCRY_GAME_DIR}/bin64linux
+            -P ${CMAKE_CURRENT_LIST_DIR}/cmake/Deploy.cmake
+    COMMENT "Copying the game files to ${FARCRY_GAME_DIR}/bin64linux")
+  add_dependencies(deploy_to_game ${_fc_deploy_deps})
+endif()

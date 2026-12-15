@@ -49,6 +49,7 @@ Options:
 | `FARCRY_BUILD_CLIENT_MODULES` | OFF | CrySoundSystem. It does not build yet (closed FMOD-based library); the client runs silent. |
 | `FARCRY_BUILD_D3D9_RENDERER` | ON | Crytek's D3D9 renderer on DXVK (the 3D renderer). OFF: no DXVK/vkd3d needed, menus only. |
 | `FARCRY_DXVK_PREFIX` | | Where `build-dxvk.sh` installed DXVK. Not needed if pkg-config finds `dxvk-d3d9`. |
+| `FARCRY_GAME_DIR` | | Game folder (with `FCData/`). After each build the game files are copied into its `bin64linux/`. |
 | `FARCRY_LEGACY_WARNINGS` | OFF | Show compiler warnings for the original engine code (thousands). |
 
 ## Running the dedicated server

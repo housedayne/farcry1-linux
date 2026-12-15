@@ -61,7 +61,8 @@ farcry1-linux/scripts/apply.sh /path/to/Far-Cry-1-Source-Full     # patches it i
 
 cmake -S farcry1-linux/LinuxPort -B build -DCMAKE_BUILD_TYPE=Release \
       -DFARCRY_SOURCE_ROOT=/path/to/Far-Cry-1-Source-Full \
-      -DFARCRY_DXVK_PREFIX=$HOME/fc-deps/dxvk
+      -DFARCRY_DXVK_PREFIX=$HOME/fc-deps/dxvk \
+      -DFARCRY_GAME_DIR=/path/to/FarCry        # optional: copy the build into the game
 cmake --build build --parallel 6     # about one job per 5 GB of RAM
 ctest --test-dir build --output-on-failure
 farcry1-linux/LinuxPort/tools/check_symbols.sh build/bin
@@ -82,7 +83,8 @@ cp build/bin/*.so* build/bin/farcry /path/to/FarCry/bin64linux/
 ```
 
 `build/bin` includes a copy of DXVK's `libdxvk_d3d9.so.0`, which goes into
-the same folder.
+the same folder. With `-DFARCRY_GAME_DIR=/path/to/FarCry` the build does this
+copy itself every time.
 
 The renderer is chosen with `r_Driver` in `system.cfg`: the default is the
 Direct3D 9 renderer on DXVK; `r_Driver = "Vulkan"` selects the new Vulkan
