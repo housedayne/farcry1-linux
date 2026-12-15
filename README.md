@@ -11,8 +11,12 @@ the Far Cry source code or any game files. To use it you need:
 **Status: not playable yet.** The dedicated server runs on Linux: it loads
 the multiplayer map `mp_cliffside` from the retail game data and keeps it
 running headless (no graphics, no AI characters). Graphics, input and audio
-come next. See [LinuxPort/README.md](LinuxPort/README.md) for module-by-module
-status and the roadmap.
+come next.
+
+**Plan:** first a faithful port, then modernisation (widescreen, high refresh
+rates, visual upgrades). The renderer is being written new, on OpenGL 3.3+, so
+it can carry those upgrades later. See [LinuxPort/README.md](LinuxPort/README.md)
+for module-by-module status and the full roadmap.
 
 ## Contents
 

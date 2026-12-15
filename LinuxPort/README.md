@@ -132,9 +132,26 @@ have no AI characters. Single-player needs the real AI.
 
 ## Roadmap
 
+The aim is first a faithful port (the game running on Linux as it did on
+Windows), then modernisation. Where port work would otherwise have to be
+redone later, it is done the modern way now.
+
 1. **Foundation** (done): build system, Win32 emulation, case-insensitive
    files, server entry point.
 2. **Milestone 1** (done): a level loads and runs headless (NULL renderer).
-3. **In parallel:** OpenGL renderer + SDL2 window, SDL2 input, OpenAL audio,
-   video (Bink), AI (missing source), client launcher.
+3. **Parallel tracks:**
+   * **Renderer:** a new OpenGL 3.3+ renderer with GLSL shaders, recreating
+     the original look first. The 2004 OpenGL renderer (`XRenderOGL`,
+     NVIDIA-only extensions, Cg) is used as a reference, not revived.
+   * SDL2 window and input, OpenAL audio, cutscene video (Bink), client
+     launcher.
+   * AI: the missing source has to be found or the AI rebuilt for
+     single-player.
+   * Networking: LAN and direct-IP play. Internet play (Ubisoft's master
+     servers) is dropped for now.
 4. **Milestone 2:** first playable level. Then validation and packaging.
+5. **Milestone 3:** fully playable on Linux.
+6. **Modernisation:** widescreen and adjustable field of view, high refresh
+   rates (game timing and physics decoupled from frame rate), visual upgrades
+   on the new renderer, code clean-up (removing `-fpermissive`, fixing hidden
+   warnings), and optionally multithreading.
