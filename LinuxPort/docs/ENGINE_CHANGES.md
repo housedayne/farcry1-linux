@@ -47,6 +47,13 @@ alone. Windows builds are unaffected (NTFS is case-insensitive and accepts `/`).
   *pointer* to null (MSVC accepted `false` as a null pointer), so the function
   never reported whether a file was found in a pak and the caller read an
   uninitialised `bool`. Now `*bFoundInPak=false`.
+* `RenderDll/Common/Textures/TexMan.cpp`: the `CTexMan` constructor did not
+  initialise its 59 default-texture pointers (`m_Text_NoTexture`, …). With
+  the NULL renderer, `EF_LoadTexture` returns `m_Text_NoTexture` whenever it
+  is non-NULL, so leftover memory became the placeholder texture and crashed
+  the first caller (the console); the destructor releases all of them too. It
+  worked on Windows, and in unoptimised Linux builds, because that memory
+  happened to be zero. All are set to NULL in the constructor now.
 * `CryEntitySystem/Entity.cpp`: `psb.wind*psb.airResistance>0` compared a
   `Vec3` with 0 through `Vec3`'s implicit `float*` conversion, so it was always
   true. Rewritten to the behaviour Windows actually had, with a comment.
@@ -97,6 +104,20 @@ alone. Windows builds are unaffected (NTFS is case-insensitive and accepts `/`).
 * `Renderer.cpp`: call to the missing `NotifySystemOnQuit()` removed.
 * `CCPEndpoint.cpp`: its fallback `GetCurrentProcessId()` is not compiled on
   Linux (WinBase.h provides it).
+
+## Running without the original AI module
+
+* `SystemInit.cpp` `InitAISystem`: loads the AI module without quitting when
+  it is missing. `LoadDLL`'s default (quit if not found) made the function's
+  own "no AI module" branch unreachable: the server shut down on its first
+  frame.
+* `XSystemBase.cpp`: AI anchors from the level file are skipped when
+  `CreateAIObject` returns NULL, as waypoints already were (the result was
+  used without a check).
+* `ScriptObjectSystem.cpp` `IndoorSoundAllowed`: without the AI navigation
+  graph, sound is allowed (as for outdoor positions) instead of dereferencing
+  NULL.
+* The null AI module itself is new code in `LinuxPort/src/null_ai/`.
 
 ## Dedicated server (`FarCry_WinSV/FarCry_WinSV.cpp`, Linux `main()`)
 

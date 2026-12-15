@@ -1,0 +1,132 @@
+diff --git a/CryGame/XSystemBase.cpp b/CryGame/XSystemBase.cpp
+index 0228963..f02514c 100644
+--- a/CryGame/XSystemBase.cpp
++++ b/CryGame/XSystemBase.cpp
+@@ -736,6 +736,8 @@ void CXSystemBase::LoadXMLNode(XDOM::IXMLDOMNode *pInputNode, bool bSpawn)
+ 									XDOM::IXMLDOMNodePtr pAreaRadius;
+ 									pAreaRadius = pNode->getAttribute("Area");
+ 									IAIObject *pObject = m_pSystem->GetAISystem()->CreateAIObject(anchorID, NULL);
++									if (pObject)   // NULL without an AI system: skip the anchor, as the waypoint code above does
++									{
+ 									pObject->SetPos(StringToVector(pPos->getText()));
+ 									//alberto
+ #if !defined(LINUX64)
+@@ -749,6 +751,7 @@ void CXSystemBase::LoadXMLNode(XDOM::IXMLDOMNode *pInputNode, bool bSpawn)
+ 									pObject->SetName(pName->getText());
+ 								if(pAreaRadius)
+ 									pObject->SetRadius((float)atof(pAreaRadius->getText()));
++									}
+ 
+ 								}
+ 								else
+diff --git a/CrySystem/ScriptObjectSystem.cpp b/CrySystem/ScriptObjectSystem.cpp
+index 47a66be..55d1178 100644
+--- a/CrySystem/ScriptObjectSystem.cpp
++++ b/CrySystem/ScriptObjectSystem.cpp
+@@ -2411,7 +2411,9 @@ int CScriptObjectSystem::IndoorSoundAllowed(IFunctionHandler * pH)
+ 	CScriptObjectVector pVecOrigin(m_pScriptSystem,false);
+ 	CScriptObjectVector pVecDestination(m_pScriptSystem,false);
+ 
+-	IGraph *pGraph = m_pSystem->GetAISystem()->GetNodeGraph();
++	IGraph *pGraph = m_pSystem->GetAISystem() ? m_pSystem->GetAISystem()->GetNodeGraph() : NULL;
++	if (!pGraph)
++		return pH->EndFunction(true); // no AI navigation graph: no occlusion information, allow the sound
+ 
+ 	Vec3 start = pVecOrigin.Get();
+ 	Vec3 end = pVecDestination.Get();
+diff --git a/CrySystem/SystemInit.cpp b/CrySystem/SystemInit.cpp
+index 4a09a4f..34cff5f 100644
+--- a/CrySystem/SystemInit.cpp
++++ b/CrySystem/SystemInit.cpp
+@@ -754,9 +754,15 @@ bool CSystem::InitMovieSystem()
+ bool CSystem::InitAISystem()
+ {
+ #ifndef _XBOX
+-	m_dll.hAI = LoadDLL(DLL_AI);
++	// The AI module is optional: without it the game runs with no AI system
++	// (the check below already handled that, but LoadDLL's default of quitting
++	// when a module is missing made it unreachable).
++	m_dll.hAI = LoadDLL(DLL_AI, false);
+ 	if (!m_dll.hAI)
++	{
++		CryLogAlways("AI system not available (%s not found); continuing without AI", DLL_AI);
+ 		return true;
++	}
+ 
+ 	IAISystem *(*pFnCreateAISystem)(ISystem*) = (IAISystem *(*)(ISystem*)) CryGetProcAddress(m_dll.hAI,"CreateAISystem");
+ 	if (!pFnCreateAISystem)
+diff --git a/RenderDll/Common/Textures/TexMan.cpp b/RenderDll/Common/Textures/TexMan.cpp
+index 08447bb..6c88ceb 100644
+--- a/RenderDll/Common/Textures/TexMan.cpp
++++ b/RenderDll/Common/Textures/TexMan.cpp
+@@ -34,6 +34,70 @@ char *texdir = "Textures";
+ 
+ CTexMan::CTexMan()
+ {
++  // The default/special texture pointers were never initialised: they held
++  // whatever was in memory. The NULL renderer returns m_Text_NoTexture from
++  // EF_LoadTexture whenever it is non-NULL, so a garbage value became the
++  // placeholder texture and crashed the first caller; the destructor also
++  // releases all of them. On Windows the memory happened to be zero.
++  m_Text_White = NULL;
++  m_Text_WhiteShadow = NULL;
++  m_Text_WhiteBump = NULL;
++  m_Text_Gradient = NULL;
++  m_Text_Depth = NULL;
++  m_Text_Atten2D = NULL;
++  m_Text_Atten1D = NULL;
++  m_Text_Edge = NULL;
++  m_Text_NoTexture = NULL;
++  m_Text_NoiseVolumeMap = NULL;
++  m_Text_NormalizeCMap = NULL;
++  m_Text_EnvLCMap = NULL;
++  m_Text_EnvCMap = NULL;
++  m_Text_EnvTex = NULL;
++  m_Text_EnvScr = NULL;
++  m_Text_Glare = NULL;
++  m_Text_HeatMap = NULL;
++  m_Text_FurNormalMap = NULL;
++  m_Text_FurLightMap = NULL;
++  m_Text_Fur = NULL;
++  m_Text_RefractMap = NULL;
++  m_Text_WaterMap = NULL;
++  m_Text_MotionBlurMap = NULL;
++  m_Text_NightVisMap = NULL;
++  m_Text_FlashBangMap = NULL;
++  m_Text_RainMap = NULL;
++  m_Text_LightCMap = NULL;
++  memset(m_Text_FromRE, 0, sizeof(m_Text_FromRE));
++  m_Text_FromObj = NULL;
++  m_Text_FromLight = NULL;
++  m_Text_Fog = NULL;
++  m_Text_Fog_Enter = NULL;
++  m_Text_VFog = NULL;
++  m_Text_Flare = NULL;
++  m_Text_Ghost = NULL;
++  m_Text_DepthLookup = NULL;
++  m_Text_FlashBangFlash = NULL;
++  m_Text_ScreenNoise = NULL;
++  m_Text_HeatPalete = NULL;
++  m_Text_ScreenMap = NULL;
++  m_Text_ScreenMap_HDR = NULL;
++  m_Text_PrevScreenMap = NULL;
++  m_Text_ScreenLuminosityMap = NULL;
++  m_Text_ScreenCurrLuminosityMap = NULL;
++  m_Text_ScreenLowMap = NULL;
++  m_Text_ScreenAvg1x1 = NULL;
++  m_Text_DofMap = NULL;
++  m_Text_Gray = NULL;
++  m_Text_HDRTarget = NULL;
++  m_Text_HDRTarget_Temp = NULL;
++  memset(m_Text_HDRTargetScaled, 0, sizeof(m_Text_HDRTargetScaled));
++  m_Text_HDRBrightPass = NULL;
++  m_Text_HDRStarSource = NULL;
++  m_Text_HDRBloomSource = NULL;
++  m_Text_HDRAdaptedLuminanceCur = NULL;
++  m_Text_HDRAdaptedLuminanceLast = NULL;
++  memset(m_Text_HDRToneMaps, 0, sizeof(m_Text_HDRToneMaps));
++  memset(m_Text_HDRBloomMaps, 0, sizeof(m_Text_HDRBloomMaps));
++  memset(m_Text_HDRStarMaps, 0, sizeof(m_Text_HDRStarMaps));
+   m_bRGBA = true;
+   m_MinFilter = 0;
+   m_MagFilter = 0;

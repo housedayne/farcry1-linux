@@ -8,11 +8,11 @@ the Far Cry source code or any game files. To use it you need:
 * your own copy of the Far Cry 1 source tree (`Far-Cry-1-Source-Full`), and
 * a legally owned copy of the game for its data files.
 
-**Status: not playable yet.** The engine modules a dedicated server needs
-build on Linux, and the server starts and initialises every subsystem. Next
-is loading a level headless; graphics, input and audio come after. See
-[LinuxPort/README.md](LinuxPort/README.md) for module-by-module status and
-the roadmap.
+**Status: not playable yet.** The dedicated server runs on Linux: it loads
+the multiplayer map `mp_cliffside` from the retail game data and keeps it
+running headless (no graphics, no AI characters). Graphics, input and audio
+come next. See [LinuxPort/README.md](LinuxPort/README.md) for module-by-module
+status and the roadmap.
 
 ## Contents
 
@@ -38,8 +38,10 @@ ctest --test-dir build --output-on-failure
 farcry1-linux/LinuxPort/tools/check_symbols.sh build/bin
 ```
 
-The patches are made against the unmodified source tree; `apply.sh` refuses
-to touch a tree they do not match. Back up your tree first if you want to keep
+The patches are numbered and applied in order, each against the result of
+the previous one, so a tree patched by an earlier version of this repository
+can be updated by running `apply.sh` again. `apply.sh` refuses to touch a
+tree the patches do not match. Back up your tree first if you want to keep
 an unpatched copy.
 
 ## Running the dedicated server
@@ -51,14 +53,24 @@ rm /path/to/FarCry/bin64linux/fcprobe.so          # test library, not needed
 /path/to/FarCry/bin64linux/farcry_server
 ```
 
-`/path/to/FarCry` is your game installation (the folder with `FCData/`,
-`Levels/`, `Scripts/` …). Game files are found regardless of letter case.
+`/path/to/FarCry` is your game installation (the folder with `FCData/` and
+`Levels/`). Game files are found regardless of letter case. At the server's
+`>` prompt:
+
+```
+g_gametype FFA
+start_server mp_cliffside
+```
+
+The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
+`quit` stops the server.
 
 ## Known blockers
 
 * **AI source missing:** 13 of CryAISystem's 21 files are not in the source
-  release, including its core. The server runs without AI; single-player
-  needs the AI found or rebuilt.
+  release, including its core. A stand-in AI module with no AI behaviour is
+  built instead, which is enough for multiplayer maps; single-player needs
+  the AI found or rebuilt.
 * **Renderer, input, audio, video** still use Windows-only APIs or closed
   libraries (Direct3D/wgl, DirectInput, Crytek's FMOD-based sound library,
   Bink) and need new backends.

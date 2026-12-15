@@ -42,3 +42,11 @@ add_executable(farcry_server
   ${FARCRY_SOURCE_ROOT}/FarCry_WinSV/stdafx.cpp)
 target_include_directories(farcry_server PRIVATE ${FARCRY_SOURCE_ROOT}/FarCry_WinSV)
 target_link_libraries(farcry_server PRIVATE farcry_engine_flags farcry_platform)
+
+# Stand-in for CryAISystem, whose core source files are missing from the
+# release (see LinuxPort/src/null_ai/NullAISystem.cpp). Built as cryaisystem.so
+# so the engine loads it in place of the real module.
+add_library(CryAISystemNull MODULE ${CMAKE_CURRENT_LIST_DIR}/../src/null_ai/NullAISystem.cpp)
+set_target_properties(CryAISystemNull PROPERTIES PREFIX "" OUTPUT_NAME cryaisystem SUFFIX ".so"
+                      POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(CryAISystemNull PRIVATE farcry_engine_flags)
