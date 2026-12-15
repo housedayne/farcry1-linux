@@ -100,3 +100,65 @@ target_include_directories(XRenderVK PRIVATE ${XRenderNULL_INCLUDES}
   ${FARCRY_SOURCE_ROOT}/RenderDll/XRenderNULL ${VK_SHADER_OUT})
 target_compile_definitions(XRenderVK PRIVATE ${XRenderNULL_DEFINES} XRENDERVK)
 target_link_libraries(XRenderVK PRIVATE farcry_engine_flags SDL2::SDL2 Vulkan::Vulkan ZLIB::ZLIB)
+
+# Crytek's Direct3D 9 renderer, running on DXVK Native (D3D9 on Vulkan) with
+# vkd3d-shader compiling the game's shaders. Output xrenderd3d9.so.
+option(FARCRY_BUILD_D3D9_RENDERER "Build the D3D9 renderer on DXVK Native" ON)
+if(FARCRY_BUILD_D3D9_RENDERER)
+  find_package(PkgConfig REQUIRED)
+  # DXVK from scripts/build-dxvk.sh (or a distribution package found by pkg-config).
+  set(FARCRY_DXVK_PREFIX "" CACHE PATH "Where scripts/build-dxvk.sh installed DXVK")
+  if(FARCRY_DXVK_PREFIX)
+    set(ENV{PKG_CONFIG_PATH} "${FARCRY_DXVK_PREFIX}/lib/pkgconfig:${FARCRY_DXVK_PREFIX}/lib/x86_64-linux-gnu/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+  endif()
+  pkg_check_modules(DXVK_D3D9 IMPORTED_TARGET dxvk-d3d9)
+  pkg_check_modules(VKD3D_SHADER IMPORTED_TARGET libvkd3d-shader>=2.1)
+  if(NOT DXVK_D3D9_FOUND OR NOT VKD3D_SHADER_FOUND)
+    message(FATAL_ERROR
+      "The 3D renderer needs DXVK Native (D3D9) and vkd3d-shader 2.1 or newer.\n"
+      "  vkd3d:  sudo pacman -S vkd3d   (Arch/CachyOS)\n"
+      "  DXVK:   scripts/build-dxvk.sh deps/dxvk, then configure with -DFARCRY_DXVK_PREFIX=<that folder>\n"
+      "Or build without it: -DFARCRY_BUILD_D3D9_RENDERER=OFF (menus only, no 3D).")
+  endif()
+  include(${CMAKE_CURRENT_LIST_DIR}/sources/XRenderD3D9.cmake)
+  set(XRenderD3D9_EXCLUDE)
+  list(REMOVE_ITEM XRenderD3D9_DEFINES OS_WIN32)
+  set(D3D9_SOURCES)
+  foreach(src ${XRenderD3D9_SOURCES})
+    get_filename_component(name ${src} NAME)
+    if(NOT name IN_LIST XRenderD3D9_EXCLUDE)
+      list(APPEND D3D9_SOURCES ${src})
+    endif()
+  endforeach()
+  # The libjpeg 6 decoder in the tree (as the Windows x64 build used).
+  file(GLOB D3D9_JPEG6_SOURCES ${FARCRY_SOURCE_ROOT}/RenderDll/Common/Textures/Image/jpeg6/*.cpp)
+  add_library(XRenderD3D9 MODULE ${D3D9_SOURCES} ${D3D9_JPEG6_SOURCES}
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3dx9_math.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3dx9_tex.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/d3dx9_mesh.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/shader_compile.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/cg_runtime.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/d3dx9/user32_sdl.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../src/common/fc_testaids.cpp)
+  set_target_properties(XRenderD3D9 PROPERTIES PREFIX "" OUTPUT_NAME xrenderd3d9 SUFFIX ".so"
+                        POSITION_INDEPENDENT_CODE ON)
+  # The D3D9 shim must come before the engine's and DXVK's headers; DXVK's own
+  # windows_base.h is never used (DXVK's include dir is searched last).
+  target_include_directories(XRenderD3D9 BEFORE PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../compat/d3d9)
+  target_include_directories(XRenderD3D9 PRIVATE ${XRenderD3D9_DIR} ${XRenderD3D9_DIR}/CG
+                             ${CMAKE_CURRENT_LIST_DIR}/../src/common
+    ${FARCRY_SOURCE_ROOT}/RenderDll ${FARCRY_SOURCE_ROOT}/RenderDll/Common)
+  # -fno-operator-names: the code uses "or" as a variable name (MSVC allows it).
+  target_compile_options(XRenderD3D9 PRIVATE "SHELL:-idirafter ${DXVK_D3D9_INCLUDEDIR}/dxvk" -fno-operator-names)
+  target_compile_definitions(XRenderD3D9 PRIVATE ${XRenderD3D9_DEFINES})
+  # Ship DXVK next to the game (the modules look in their own folder first).
+  find_library(FARCRY_DXVK_D3D9_LIB NAMES dxvk_d3d9 HINTS ${DXVK_D3D9_LIBRARY_DIRS} NO_DEFAULT_PATH)
+  if(FARCRY_DXVK_D3D9_LIB)
+    get_filename_component(_dxvk_real "${FARCRY_DXVK_D3D9_LIB}" REALPATH)
+    add_custom_command(TARGET XRenderD3D9 POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy "${_dxvk_real}" "$<TARGET_FILE_DIR:XRenderD3D9>/libdxvk_d3d9.so.0"
+      COMMENT "Copying DXVK next to the game")
+  endif()
+  target_link_libraries(XRenderD3D9 PRIVATE farcry_engine_flags SDL2::SDL2 ZLIB::ZLIB
+                        PkgConfig::DXVK_D3D9 PkgConfig::VKD3D_SHADER)
+endif()

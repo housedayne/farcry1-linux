@@ -1,0 +1,773 @@
+diff --git a/Cry3DEngine/StatObjCompiler.cpp b/Cry3DEngine/StatObjCompiler.cpp
+index 90aa9c4..0b5b08f 100644
+--- a/Cry3DEngine/StatObjCompiler.cpp
++++ b/Cry3DEngine/StatObjCompiler.cpp
+@@ -158,6 +158,8 @@ bool CStatObj::CompileInNeeded()
+ 
+ 		return false;
+ 
++#else
++	return true;	// Linux port: no resource compiler; use the files as they are
+ #endif // WIN32
+ }
+ 
+diff --git a/CryNetwork/DefenceWall.cpp b/CryNetwork/DefenceWall.cpp
+index 8bf2e7d..f102cb7 100644
+--- a/CryNetwork/DefenceWall.cpp
++++ b/CryNetwork/DefenceWall.cpp
+@@ -189,7 +189,7 @@ bool CDefenceWall::ServerCreateModuleProbe( const char *sFilename,SClientCheckCo
+ 			return false;
+ #endif
+ #ifdef LOGEVENTS
+-		if (m_bLog) CryLog( "<DefenceWall> CreatedExeProbe[%d] %s %I64x",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
++		if (m_bLog) CryLog( "<DefenceWall> CreatedExeProbe[%d] %s %llx",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
+ #endif
+ 	}
+ 	else
+@@ -242,7 +242,7 @@ bool CDefenceWall::ServerCreateFileProbe( const char *sFilename,SClientCheckCont
+ 			return false;
+ 	}
+ #ifdef LOGEVENTS
+-	if (m_bLog) CryLog( "<DefenceWall> CreatedFileProbe[%d] %s %I64x",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
++	if (m_bLog) CryLog( "<DefenceWall> CreatedFileProbe[%d] %s %llx",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
+ #endif
+ #endif
+ 	return true;
+@@ -321,7 +321,7 @@ void CDefenceWall::IssueRequest( ClientInfo *pClientInfo,CStream &outstream,SCli
+ 	}
+ 
+ #ifdef LOGEVENTS
+-	if (m_bLog) CryLog( "<DefenceWall> IssueRequest[%d] %s %I64x (ofs=%d,size=%d)",pCtx->nRequestId,pCtx->probe.sFilename.c_str(),pCtx->probe.nCode,pCtx->probe.nOffset,pCtx->probe.nSize );
++	if (m_bLog) CryLog( "<DefenceWall> IssueRequest[%d] %s %llx (ofs=%d,size=%d)",pCtx->nRequestId,pCtx->probe.sFilename.c_str(),pCtx->probe.nCode,pCtx->probe.nOffset,pCtx->probe.nSize );
+ #endif
+ 
+ 	CStream stm;
+@@ -526,7 +526,7 @@ void CDefenceWall::OnClientResponse( CIPAddress &clientIP,CStream &stm )
+ 
+ 		SClientCheckContext &ctx = clientResponse;
+ #ifdef LOGEVENTS
+-		if (m_bLog) CryLog( "<DefenceWall> OnClientResponse[%d] %s %I64x",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
++		if (m_bLog) CryLog( "<DefenceWall> OnClientResponse[%d] %s %llx",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
+ #endif
+ 
+ 		if (clientResponse.nClientStatusFlags != nServerStatusFlags)
+@@ -679,7 +679,7 @@ void CDefenceWall::OnValidateClientContext( SClientCheckContext &ctx )
+ 	// Send code back to server.
+ 
+ #ifdef LOGEVENTS
+-	if (m_bLog) CryLog( "<DefenceWall> OnServerRequest[%d] %s %I64x (ofs=%d,size=%d)",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode,ctx.probe.nOffset,ctx.probe.nSize );
++	if (m_bLog) CryLog( "<DefenceWall> OnServerRequest[%d] %s %llx (ofs=%d,size=%d)",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode,ctx.probe.nOffset,ctx.probe.nSize );
+ #endif
+ 
+ 	// Every response should contain these.
+@@ -747,7 +747,7 @@ void CDefenceWall::AddProtectedFile( const char *sFilename )
+ 		m_stdServerProbes.push_back(ctx);
+ 
+ #ifdef LOGEVENTS
+-		if (m_bLog) CryLog( "<DefenceWall> CreatedFileProbe[%d] %s %I64x",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
++		if (m_bLog) CryLog( "<DefenceWall> CreatedFileProbe[%d] %s %llx",ctx.nRequestId,ctx.probe.sFilename.c_str(),ctx.probe.nCode );
+ #endif
+ 	}
+ 
+diff --git a/CrySystem/FrameProfileRender.cpp b/CrySystem/FrameProfileRender.cpp
+index 3cc0d38..5ad2c01 100644
+--- a/CrySystem/FrameProfileRender.cpp
++++ b/CrySystem/FrameProfileRender.cpp
+@@ -1076,11 +1076,11 @@ void CFrameProfileSystem::RenderMemoryInfo()
+ 				sprintf( szText,"%d",memInfo.num_allocations );
+ 				DrawLabel( col3,row,NumColor,0,szText,fLabelScale );
+ 
+-				sprintf( szText,"%I64d",memInfo.allocated/1024 );
++				sprintf( szText,"%lld",memInfo.allocated/1024 );
+ 				DrawLabel( col4,row,TotalColor,0,szText,fLabelScale );
+ 
+ 				if (m_bLogMemoryInfo)
+-					pLog->Log( "   %6d Kb (Static: %6d KB) (Num: %6d) (TotalAlloc: %8I64d KB) %s",usedInModule/1024,staticModuleSize/1024,
++					pLog->Log( "   %6d Kb (Static: %6d KB) (Num: %6d) (TotalAlloc: %8lld KB) %s",usedInModule/1024,staticModuleSize/1024,
+ 						memInfo.num_allocations,memInfo.allocated,me.szModule );
+ 				row++;
+ 			}
+@@ -1098,11 +1098,11 @@ void CFrameProfileSystem::RenderMemoryInfo()
+ 
+ 	sprintf( szText,"%d",totalNumAllocsInModules );
+ 	DrawLabel( col3,row,NumColor,0,szText,fLabelScale );
+-	sprintf( szText,"%I64d",totalAllocatedInModules/1024 );
++	sprintf( szText,"%lld",totalAllocatedInModules/1024 );
+ 	DrawLabel( col4,row,TotalColor,0,szText,fLabelScale );
+ 
+ 	if (m_bLogMemoryInfo)
+-		pLog->Log( "Sum of %d Modules %6d Kb  (Static: %6d Kb)  (Num: %8d) (TotalAlloc: %8I64d KB)",countedMemoryModules,totalUsedInModules/1024,
++		pLog->Log( "Sum of %d Modules %6d Kb  (Static: %6d Kb)  (Num: %8d) (TotalAlloc: %8lld KB)",countedMemoryModules,totalUsedInModules/1024,
+ 		totalUsedInModulesStatic/1024,totalNumAllocsInModules,totalAllocatedInModules );
+ 	
+ 	sprintf( szText,"Code&Static Data: %d KB",totalStatic/1024 );
+diff --git a/CrySystem/RefStreamEngine.cpp b/CrySystem/RefStreamEngine.cpp
+index a935669..8a89555 100644
+--- a/CrySystem/RefStreamEngine.cpp
++++ b/CrySystem/RefStreamEngine.cpp
+@@ -309,7 +309,7 @@ void CRefStreamEngine::SetCallbackTimeQuota (int nMicroseconds)
+ 	// if we have 
+ 	if (m_nCallbackTimeQuota < 0)
+ 	{
+-		m_pLog->LogWarning("\004io: overdraft of callback time quota in the last frame: %I64d mcs", m_nCallbackTimeQuota);
++		m_pLog->LogWarning("\004io: overdraft of callback time quota in the last frame: %lld mcs", m_nCallbackTimeQuota);
+ 		AddCallbackTimeQuota(nMicroseconds);
+ 	}
+ 	else
+@@ -731,7 +731,7 @@ void CRefStreamEngine::ResumeCallbackTimeQuota ()
+ 		--m_nSuspendCallbackTimeQuota;
+ 		if (m_nSuspendCallbackTimeQuota == 0 && m_nCallbackTimeQuota < 0)
+ 		{
+-			m_pLog->LogWarning("\005io: overdraft of callback time quota after resume: %I64d", m_nCallbackTimeQuota);
++			m_pLog->LogWarning("\005io: overdraft of callback time quota after resume: %lld", m_nCallbackTimeQuota);
+ 			m_nCallbackTimeQuota = 0;
+ 		}
+ 	}
+diff --git a/CrySystem/SystemInit.cpp b/CrySystem/SystemInit.cpp
+index ae59ca9..b28c8a0 100644
+--- a/CrySystem/SystemInit.cpp
++++ b/CrySystem/SystemInit.cpp
+@@ -68,6 +68,7 @@ extern HMODULE gDLLHandle;
+ #		define DLL_3DENGINE			"cry3dengine.so"
+ #		define DLL_NULLRENDERER	"xrendernull.so"
+ #		define DLL_VKRENDERER	"xrendervk.so"
++#		define DLL_D3D9RENDERER	"xrenderd3d9.so"
+ #else
+ #	define DLL_SOUND				"CrySoundSystem.dll"
+ #	define DLL_NETWORK			"CryNetwork.dll"
+@@ -94,13 +95,18 @@ bool CSystem::OpenRenderLibrary(const char *t_rend)
+ 
+   int nRenderer = R_DX9_RENDERER;
+ #if defined(LINUX)
+-	// Linux has two renderers: NULL (dedicated server, headless) and Vulkan.
+-	// Any other r_Driver value (Auto, Direct3D9, OpenGL from an old
+-	// system.cfg) selects Vulkan.
++	// Linux renderers: NULL (dedicated server, headless), Crytek's Direct3D 9
++	// renderer on DXVK (the default: Auto, Direct3D9, OpenGL from an old
++	// system.cfg), and the new Vulkan renderer (r_Driver = "Vulkan").
+ 	if (stricmp(t_rend, "NULL") == 0)
+ 		return OpenRenderLibrary(R_NULL_RENDERER);
+-	GetILog()->LogToFile("System: Using Vulkan renderer...");
+-	return OpenRenderLibrary(R_VK_RENDERER);
++	if (stricmp(t_rend, "Vulkan") == 0)
++	{
++		GetILog()->LogToFile("System: Using Vulkan renderer...");
++		return OpenRenderLibrary(R_VK_RENDERER);
++	}
++	GetILog()->LogToFile("System: Using Direct3D 9 renderer (DXVK)...");
++	return OpenRenderLibrary(R_DX9_RENDERER);
+ #else
+   if (stricmp(t_rend, "NULL") != 0)
+   {
+@@ -167,8 +173,8 @@ bool CSystem::OpenRenderLibrary(int type)
+   type = R_DX8_RENDERER;
+ #endif
+ #if defined(LINUX)
+-	if (type != R_NULL_RENDERER)
+-		type = R_VK_RENDERER;
++	if (type != R_NULL_RENDERER && type != R_VK_RENDERER)
++		type = R_DX9_RENDERER;
+ #endif
+ 
+ 	static int test_int = 0;
+@@ -189,7 +195,11 @@ bool CSystem::OpenRenderLibrary(int type)
+ 		strcpy(libname, "XRenderD3D8.dll");
+   else
+   if (type == R_DX9_RENDERER)
++#if defined(LINUX)
++    strcpy(libname, DLL_D3D9RENDERER);
++#else
+     strcpy(libname, "XRenderD3D9.dll");
++#endif
+   else
+   if (type == R_NULL_RENDERER)
+     strcpy(libname, DLL_NULLRENDERER);
+diff --git a/RenderDll/Common/RendElements/CREFlashBang.cpp b/RenderDll/Common/RendElements/CREFlashBang.cpp
+index 4ec99d0..5761e99 100644
+--- a/RenderDll/Common/RendElements/CREFlashBang.cpp
++++ b/RenderDll/Common/RendElements/CREFlashBang.cpp
+@@ -1,7 +1,7 @@
+ #include "RenderPCH.h"
+ #include "RendElement.h"
+ 
+-#if !defined(LINUX)
++#if !defined(LINUX) || !defined(NULL_RENDERER)	// Linux port: only the NULL renderer has its own
+ 
+ void CREFlashBang::mfPrepare()
+ {
+diff --git a/RenderDll/Common/RendElements/CREMotionBlur.cpp b/RenderDll/Common/RendElements/CREMotionBlur.cpp
+index 608cec4..002e77e 100644
+--- a/RenderDll/Common/RendElements/CREMotionBlur.cpp
++++ b/RenderDll/Common/RendElements/CREMotionBlur.cpp
+@@ -1,4 +1,4 @@
+-#if !defined(LINUX)
++#if !defined(LINUX) || !defined(NULL_RENDERER)	// Linux port: only the NULL renderer has its own
+ 
+ #include "stdafx.h"
+ #include "RendElement.h"
+diff --git a/RenderDll/Common/Renderer.cpp b/RenderDll/Common/Renderer.cpp
+index 87b9c1f..a96cf25 100644
+--- a/RenderDll/Common/Renderer.cpp
++++ b/RenderDll/Common/Renderer.cpp
+@@ -4165,7 +4165,7 @@ extern  byte *sData;
+ 
+ bool CRenderer::DXTDecompress(byte *srcData,byte *dstData,int nWidth,int nHeight,ETEX_Format eSrcTF, bool bUseHW, int nDstBytesPerPix)
+ {
+-#if !defined(WIN64) && !defined(NULL_RENDERER)
++#if !defined(WIN64) && !defined(NULL_RENDERER) && !defined(LINUX)	// NVIDIA DXT library: Windows only
+   if (nDstBytesPerPix != 3 && nDstBytesPerPix != 4)
+     return false;
+ 
+@@ -4267,7 +4267,7 @@ bool CRenderer::DXTCompress( byte *raw_data,int nWidth,int nHeight,ETEX_Format e
+     return false;
+   }
+ 
+-#if !defined(WIN64) && !defined(NULL_RENDERER)
++#if !defined(WIN64) && !defined(NULL_RENDERER) && !defined(LINUX)	// NVIDIA DXT library: Windows only
+   // NOTE: AMD64 port: implement
+   if (!bUseHW)
+   {
+diff --git a/RenderDll/Common/Shaders/Parser.cpp b/RenderDll/Common/Shaders/Parser.cpp
+index d5e01cc..c7f1966 100644
+--- a/RenderDll/Common/Shaders/Parser.cpp
++++ b/RenderDll/Common/Shaders/Parser.cpp
+@@ -341,7 +341,7 @@ void fxParserInit(void)
+ #elif defined (PS3)
+   fxAddMacro("PS3", NULL);
+ #endif
+-#if !defined(LINUX)
++#if !defined(LINUX) || !defined(NULL_RENDERER)	// Linux port: real renderers need these macros
+   if (gRenDev->GetFeatures() & RFT_DEPTHMAPS)
+     fxAddMacro("DEPTHMAP", NULL);
+   if (gRenDev->GetFeatures() & RFT_SHADOWMAP_SELFSHADOW)
+@@ -1240,7 +1240,7 @@ uint64 shGetHex64(const char *buf)
+     return 0;
+   uint64 i;
+ 
+-  sscanf(buf, "%I64x", &i);
++  sscanf(buf, "%llx", &i);
+ 
+   return i;
+ }
+diff --git a/RenderDll/Common/Shaders/ShaderScript.cpp b/RenderDll/Common/Shaders/ShaderScript.cpp
+index f83c3f1..6e54b16 100644
+--- a/RenderDll/Common/Shaders/ShaderScript.cpp
++++ b/RenderDll/Common/Shaders/ShaderScript.cpp
+@@ -124,7 +124,7 @@ void CPShader::mfReloadScript(const char *szPath, const char *szName, int nFlags
+             continue;
+           ps->m_WriteTime = writetime;
+         }
+-        iLog->Log("Reload pixel shader '%s' (%I64x)", name, ps->m_nMaskGen);
++        iLog->Log("Reload pixel shader '%s' (%llx)", name, ps->m_nMaskGen);
+         ps->mfReset();
+         FILE *fp = iSystem->GetIPak()->FOpen(resName, "rb");
+         if (!fp)
+@@ -213,7 +213,7 @@ void CVProgram::mfReloadScript(const char *szPath, const char *szName, int nFlag
+             continue;
+           vp->m_WriteTime = writetime;
+         }
+-        iLog->Log("Reload vertex shader '%s' (%I64x)", name, vp->m_nMaskGen);
++        iLog->Log("Reload vertex shader '%s' (%llx)", name, vp->m_nMaskGen);
+         vp->mfReset();
+         FILE *fp = iSystem->GetIPak()->FOpen(resName, "rb");
+         if (!fp)
+@@ -350,7 +350,7 @@ bool CShader::mfReloadShaderScript(const char *szShaderName, int nFlags, SShader
+       m_CurEfsNum = 0;
+       m_bReload = true;
+       if (nDCount)
+-        iLog->Log("Reload shader '%s(%I64x)'", szShaderName, pSH->m_nMaskGen);
++        iLog->Log("Reload shader '%s(%llx)'", szShaderName, pSH->m_nMaskGen);
+       else
+         iLog->Log("Reload shader '%s'", szShaderName);
+       SShader *ef = gRenDev->m_cEF.mfForName(szShaderName, eSH_Misc, SF_RELOAD, NULL, pSH ? pSH->m_nMaskGen : 0);
+@@ -1743,14 +1743,14 @@ uint64 CShader::mfScriptPreprocessorMask(SShader *pSH, int nOffset)
+       int len = strlen(val);
+       uint64 n;
+       if (len > 2 && val[0] == '0' && val[1] == 'x')
+-        sscanf(&val[2], "%I64x", &n);
++        sscanf(&val[2], "%llx", &n);
+       else
+         n = atoi(val);
+       if (!n)
+         iLog->Log("Warning: zero mask for parameter macro '%s' in shader '%s'", itor->first.c_str(), pSH->GetName());
+       if (n & nMask)
+       {
+-        iLog->Log("Warning: mask 0x%I64x already exist for parameter macro in shader '%s'", n, itor->first.c_str(), pSH->GetName());
++        iLog->Log("Warning: mask 0x%llx already exist for parameter macro in shader '%s'", n, itor->first.c_str(), pSH->GetName());
+ 	      ShaderMacroItor itor=m_LocalMacros[i].m_Macros->begin();
+         while(itor!=m_LocalMacros[i].m_Macros->end())
+         {
+@@ -1760,7 +1760,7 @@ uint64 CShader::mfScriptPreprocessorMask(SShader *pSH, int nOffset)
+             int len = strlen(val);
+             uint64 nn;
+             if (len > 2 && val[0] == '0' && val[1] == 'x')
+-              sscanf(&val[2], "%I64x", &nn);
++              sscanf(&val[2], "%llx", &nn);
+             else
+               nn = atoi(val);
+             if (nn & n)
+@@ -1833,7 +1833,7 @@ char *CShader::mfScriptForFileName(const char *name, SShader *shGen, uint64 nMas
+       if (shG->m_BitMask[i]->m_Mask & nMaskGen)
+       {
+         char macro[256];
+-        sprintf(macro, "#define %s 0x%I64x\n", shG->m_BitMask[i]->m_ParamName.c_str(), shG->m_BitMask[i]->m_Mask);
++        sprintf(macro, "#define %s 0x%llx\n", shG->m_BitMask[i]->m_ParamName.c_str(), shG->m_BitMask[i]->m_Mask);
+         int size = strlen(macro);
+         int nOffs = custMacros.Num();
+         custMacros.Grow(size);
+@@ -2588,7 +2588,7 @@ SShader *CShader::mfForName (const char *nameSh, EShClass Class, int flags, cons
+     efGen = fe->m_Ef;
+     ef = efGen;
+     feGen = fe;
+-    sprintf(nameNew, "%s(%I64x)", name, nMaskGen);
++    sprintf(nameNew, "%s(%llx)", name, nMaskGen);
+     it = m_RefEfsLoaded.find(nameNew);
+     if (it == m_RefEfsLoaded.end())
+       fe = NULL;
+@@ -2653,7 +2653,7 @@ SShader *CShader::mfForName (const char *nameSh, EShClass Class, int flags, cons
+   {
+     if (efGen)
+     {
+-      sprintf(nameNew, "%s(%I64x)", name, nMaskGen);
++      sprintf(nameNew, "%s(%llx)", name, nMaskGen);
+       ef = mfNewShader(Class, -1);
+       if (!ef)
+         return m_DefaultShader;
+@@ -2693,7 +2693,7 @@ SShader *CShader::mfForName (const char *nameSh, EShClass Class, int flags, cons
+         if (shG->m_BitMask[i]->m_Mask & nMaskGen)
+         {
+           char macro[256];
+-          sprintf(macro, "#define %s 0x%I64x\n", shG->m_BitMask[i]->m_ParamName.c_str(), shG->m_BitMask[i]->m_Mask);
++          sprintf(macro, "#define %s 0x%llx\n", shG->m_BitMask[i]->m_ParamName.c_str(), shG->m_BitMask[i]->m_Mask);
+           int size = strlen(macro);
+           int nOffs = custMacros.Num();
+           custMacros.Grow(size);
+diff --git a/RenderDll/Common/Textures/Image/JpgImage.cpp b/RenderDll/Common/Textures/Image/JpgImage.cpp
+index 6fd7ce3..52dfe92 100644
+--- a/RenderDll/Common/Textures/Image/JpgImage.cpp
++++ b/RenderDll/Common/Textures/Image/JpgImage.cpp
+@@ -211,7 +211,7 @@ CImageJpgFile::CImageJpgFile (byte* ptr, long filesize) : CImageFile ()
+ 
+ #endif // WIN64
+ 
+-#ifdef WIN64
++#if defined(WIN64) || defined(LINUX)	// Linux port: the in-tree libjpeg 6 decoder, as on Windows x64
+ 
+ extern "C"
+ {
+@@ -381,7 +381,7 @@ CImageJpgFile::CImageJpgFile (byte* ptr, long filesize) : CImageFile () {
+ 
+ void WriteJPG(byte *dat, int wdt, int hgt, char *name)
+ {
+-#if !defined(PS2) && !defined(WIN64) && !defined(NULL_RENDERER)
++#if !defined(PS2) && !defined(WIN64) && !defined(NULL_RENDERER) && !defined(LINUX)	// Intel JPEG library: Windows only
+   JPEG_CORE_PROPERTIES image;
+   ZeroMemory( &image, sizeof( JPEG_CORE_PROPERTIES ) );
+ 
+diff --git a/RenderDll/XRenderD3D9/CG/cgD3D9.h b/RenderDll/XRenderD3D9/CG/cgD3D9.h
+index f639afe..65cd5a3 100644
+--- a/RenderDll/XRenderD3D9/CG/cgD3D9.h
++++ b/RenderDll/XRenderD3D9/CG/cgD3D9.h
+@@ -51,7 +51,7 @@
+ #ifndef CGD3D9_INCLUDED
+ #define CGD3D9_INCLUDED
+ 
+-#if WIN32
++#if WIN32 || defined(LINUX)	// Linux port: see LinuxPort/src/d3dx9/cg_runtime.cpp
+ 
+ #pragma once
+ 
+diff --git a/RenderDll/XRenderD3D9/D3DCGPShader.cpp b/RenderDll/XRenderD3D9/D3DCGPShader.cpp
+index d21ef55..7cbac79 100644
+--- a/RenderDll/XRenderD3D9/D3DCGPShader.cpp
++++ b/RenderDll/XRenderD3D9/D3DCGPShader.cpp
+@@ -504,7 +504,7 @@ void CCGPShader_D3D::mfPrecacheLights(int nMask)
+     int Types[5];
+ 
+     int nCombinations = 0;
+-    iLog->Log("Precache light shader %s(0x%I64x)\n", m_Name.c_str(), m_nMaskGen);
++    iLog->Log("Precache light shader %s(0x%llx)\n", m_Name.c_str(), m_nMaskGen);
+ 
+     // Light nums
+     for (i=1; i<=nMaxLights; i++)
+@@ -1271,7 +1271,7 @@ void CCGPShader_D3D::mfGetDstFileName(char *dstname, int nSize, bool bUseASCIICa
+   if (m_nMaskGen)
+   {
+     char str[32];
+-    sprintf(str, "(%I64x)", m_nMaskGen);
++    sprintf(str, "(%llx)", m_nMaskGen);
+     strncat(dstname, str, nSize);
+   }
+ 
+@@ -1830,7 +1830,7 @@ bool CCGPShader_D3D::mfSet(bool bEnable, SShaderPassHW *slw, int nFlags)
+ 
+ #ifdef DO_RENDERLOG
+     if (CRenderer::CV_r_log >= 3)
+-      rd->Logv(SRendItem::m_RecurseLevel, "--- Set CGPShader \"%s\", LightMask: 0x%x, Mask: 0x%I64x (0x%x Type)\n", m_Name.c_str(), m_Insts[m_CurInst].m_LightMask, m_nMaskGen, Mask);
++      rd->Logv(SRendItem::m_RecurseLevel, "--- Set CGPShader \"%s\", LightMask: 0x%x, Mask: 0x%llx (0x%x Type)\n", m_Name.c_str(), m_Insts[m_CurInst].m_LightMask, m_nMaskGen, Mask);
+ #endif
+ 
+     if ((INT_PTR)m_Insts[Type].m_pHandle == -1)
+diff --git a/RenderDll/XRenderD3D9/D3DCGPShader.h b/RenderDll/XRenderD3D9/D3DCGPShader.h
+index e6af385..f07c8c6 100644
+--- a/RenderDll/XRenderD3D9/D3DCGPShader.h
++++ b/RenderDll/XRenderD3D9/D3DCGPShader.h
+@@ -260,6 +260,21 @@ public:
+ 
+   char *mfLoadCG_Int(char *prog_text)
+   {
++#if defined(LINUX)
++    // Linux port: vkd3d-shader in place of fxc.exe (ps_2_0 and later:
++    // fxc-style listing, CGC=0) and of the Cg compiler (ps_1_x: cgc-style
++    // listing, CGC=1, compiled for ps_2_0 since vkd3d-shader cannot target
++    // ps_1_x).
++    CGprofile prL = (CGprofile)m_CGProfileType;
++    bool bHLSL = prL == CG_PROFILE_PS_2_0 || prL == CG_PROFILE_PS_2_X || prL == CG_PROFILE_PS_3_0;
++    char *szErr = NULL;
++    char *pOut = FcCompileShader(prog_text, prL == CG_PROFILE_PS_3_0 ? "ps_3_0" : "ps_2_0",
++                                 m_EntryFunc.GetIndex() ? m_EntryFunc.c_str() : "main", !bHLSL, false, bHLSL ? 0 : 1, &szErr);
++    if (!pOut)
++      Warning(0, 0, "WARNING: CCGPShader_D3D::mfLoadCG: could not compile pixel shader '%s':\n%s", m_Name.c_str(), szErr ? szErr : "");
++    delete [] szErr;
++    return pOut;
++#else
+ #ifndef WIN64
+ 		// NOTE: AMD64 port: find the 64-bit CG runtime
+     CGprofile pr = (CGprofile)m_CGProfileType;
+@@ -534,6 +549,7 @@ public:
+       return pBuf;
+     }
+ #endif
++#endif // LINUX
+   }
+ 
+   char *mfLoadCG(char *prog_text)
+diff --git a/RenderDll/XRenderD3D9/D3DCGVProgram.cpp b/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
+index d763eeb..daa3579 100644
+--- a/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
++++ b/RenderDll/XRenderD3D9/D3DCGVProgram.cpp
+@@ -2053,7 +2053,7 @@ void CCGVProgram_D3D::mfGetDstFileName(char *dstname, int nSize, bool bUseASCIIC
+   if (m_nMaskGen)
+   {
+     char str[32];
+-    sprintf(str, "(%I64x)", m_nMaskGen);
++    sprintf(str, "(%llx)", m_nMaskGen);
+     strncat(dstname, str, nSize);
+   }
+ 
+@@ -2142,7 +2142,7 @@ void CCGVProgram_D3D::mfPrecacheLights(int nMask)
+     int Types[5];
+ 
+     int nCombinations = 0;
+-    iLog->Log("Precache light shader %s(0x%I64x)\n", m_Name.c_str(), m_nMaskGen);
++    iLog->Log("Precache light shader %s(0x%llx)\n", m_Name.c_str(), m_nMaskGen);
+     m_nFailed = 0;
+ 
+     // Light nums
+@@ -2850,7 +2850,7 @@ bool CCGVProgram_D3D::mfSet(bool bStat, SShaderPassHW *slw, int nFlags)
+ 
+ #ifdef DO_RENDERLOG
+   if (CRenderer::CV_r_log >= 3)
+-    rd->Logv(SRendItem::m_RecurseLevel, "--- Set CGVProgram \"%s\", LightMask: 0x%x, Mask: 0x%I64x (0x%x Type)\n", m_Name.c_str(), m_Insts[m_CurInst].m_LightMask, m_nMaskGen, Mask);
++    rd->Logv(SRendItem::m_RecurseLevel, "--- Set CGVProgram \"%s\", LightMask: 0x%x, Mask: 0x%llx (0x%x Type)\n", m_Name.c_str(), m_Insts[m_CurInst].m_LightMask, m_nMaskGen, Mask);
+ #endif
+ 
+   if ((INT_PTR)m_Insts[Id].m_CGProgram == -1)
+diff --git a/RenderDll/XRenderD3D9/D3DCGVProgram.h b/RenderDll/XRenderD3D9/D3DCGVProgram.h
+index 6f5e16a..b5dd5ee 100644
+--- a/RenderDll/XRenderD3D9/D3DCGVProgram.h
++++ b/RenderDll/XRenderD3D9/D3DCGVProgram.h
+@@ -463,6 +463,21 @@ public:
+ 		// NOTE: AMD64 port: find the 64-bit CG runtime
+     CGprofile pr = (CGprofile)m_CGProfileType;
+     char *Buf = fxReplaceInText((char *)prog_text, "vertout OUT", "vertout OUT = (vertout)0");
++#if defined(LINUX)
++    {
++      // Linux port: vkd3d-shader in place of fxc.exe, with fxc's options
++      // here: row-major matrices (/Zpr), CGC=0, fxc-style listing.
++      char *szErr = NULL;
++      const char *szProf = pr == CG_PROFILE_VS_2_0 || pr == CG_PROFILE_VS_2_X ? "vs_2_0" : pr == CG_PROFILE_VS_3_0 ? "vs_3_0" : "vs_1_1";
++      char *pOut = FcCompileShader(Buf, szProf, m_EntryFunc.GetIndex() ? m_EntryFunc.c_str() : "main", false, true, 0, &szErr);
++      if (!pOut)
++        Warning(0, 0, "WARNING: CCGVProgram_D3D::mfLoadCG: could not compile vertex program '%s':\n%s", m_Name.c_str(), szErr ? szErr : "");
++      delete [] szErr;
++      if (Buf != prog_text)
++        delete [] Buf;
++      return pOut;
++    }
++#else
+     // make command for execution
+     FILE *fp = fopen("$$in.cg", "w");
+     if (!fp)
+@@ -551,6 +566,7 @@ public:
+       delete [] Buf;
+ 
+     return pBuf;
++#endif // LINUX
+   }
+ 
+   LPD3DXBUFFER mfLoad(const char *prog_text)
+diff --git a/RenderDll/XRenderD3D9/D3DHDRRender.cpp b/RenderDll/XRenderD3D9/D3DHDRRender.cpp
+index ec78194..ebe5cb0 100644
+--- a/RenderDll/XRenderD3D9/D3DHDRRender.cpp
++++ b/RenderDll/XRenderD3D9/D3DHDRRender.cpp
+@@ -2378,7 +2378,7 @@ bool HDR_RenderStar()
+   const CStarDef& starDef = g_GlareDef.m_starDef;
+   const float fTanFoV = atanf(D3DX_PI/8) ;
+   const D3DXVECTOR4 vWhite( 1.0f, 1.0f, 1.0f, 1.0f );
+-  static const s_maxPasses = 3 ;
++  static const int s_maxPasses = 3 ;	// was implicit int
+   static const int nSamples = 8 ;
+   static D3DXVECTOR4 s_aaColor[s_maxPasses][8] ;
+   static const D3DXCOLOR s_colorWhite(0.63f, 0.63f, 0.63f, 0.0f) ;
+@@ -2564,7 +2564,8 @@ bool HDR_RenderStar()
+   pSurfDest[0] = apSurfStar[0][0];
+   pSurfDest[1] = apSurfStar[0][1];
+ 
+-  int nBitPlanes = (rd->m_bDeviceSupportsMRT) ? 2 : 1;
++  int nBitPlanes;	// assigned separately: "goto LCleanReturn" jumps past this line
++  nBitPlanes = (rd->m_bDeviceSupportsMRT) ? 2 : 1;
+ 
+   for (int iBitPlane=0; iBitPlane<nBitPlanes; iBitPlane++)
+   {
+diff --git a/RenderDll/XRenderD3D9/D3DRendPipeline.cpp b/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
+index f55946a..3c6a2ac 100644
+--- a/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
++++ b/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
+@@ -1018,7 +1018,11 @@ void CD3D9Renderer::EF_SetCameraInfo()
+   m_RP.m_ObjFlags = FOB_TRANS_MASK;
+ }
+ 
++#if defined(LINUX)
++alignas(16) static Matrix44 sIdentityMatrix(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);
++#else
+ _declspec(align(16)) static Matrix44 sIdentityMatrix(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1); 
++#endif
+ 
+ // Get inverted matrix of the object matrix
+ // All matrices are 16 bytes alligned to speedup matrix calculations using SSE instructions
+diff --git a/RenderDll/XRenderD3D9/D3DSystem.cpp b/RenderDll/XRenderD3D9/D3DSystem.cpp
+index 394bd0a..1460fcd 100644
+--- a/RenderDll/XRenderD3D9/D3DSystem.cpp
++++ b/RenderDll/XRenderD3D9/D3DSystem.cpp
+@@ -19,6 +19,7 @@ static char THIS_FILE[] = __FILE__;
+ 
+ void CD3D9Renderer::DisplaySplash()
+ {
++#if !defined(LINUX)	// Linux port: GDI splash bitmap; the window shows the loading screen instead
+ #ifdef GAME_IS_FARCRY
+ 	HBITMAP hImage = (HBITMAP)LoadImage(GetModuleHandle(0), "fcsplash.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+ #else
+@@ -44,6 +45,7 @@ void CD3D9Renderer::DisplaySplash()
+ 		DeleteObject(hImage);
+ 		DeleteDC(hDCBitmap);
+ 	}
++#endif
+ }
+ 
+ void CD3D9Renderer::UnSetRes()
+@@ -726,6 +728,20 @@ WIN_HWND CD3D9Renderer::Init(int x,int y,int width,int height,unsigned int cbpp,
+   if (!iSystem || !iLog)
+     return 0;
+ 
++#if defined(LINUX)
++  // Linux port: DXVK Native presents into an SDL2 window (user32_sdl.cpp).
++  setenv("DXVK_WSI_DRIVER", "SDL2", 0);
++  // While the port is in development a crash in fullscreen can leave the
++  // desktop black, so fullscreen needs FC_FULLSCREEN=1 as well.
++  if (fullscreen && !(getenv("FC_FULLSCREEN") && atoi(getenv("FC_FULLSCREEN")) != 0))
++  {
++    iLog->Log("Direct3D9 driver: r_Fullscreen ignored during development (set FC_FULLSCREEN=1 to allow it)");
++    fullscreen = false;
++    if (iConsole->GetCVar("r_FullScreen"))
++      iConsole->GetCVar("r_FullScreen")->Set(0);
++  }
++#endif
++
+   /*float *f = (float *)0x402a92c0;
+   FILE *fp = fopen("fl.txt", "w");
+   for (int i=0; i<4; i++)
+diff --git a/RenderDll/XRenderD3D9/D3DTextures.cpp b/RenderDll/XRenderD3D9/D3DTextures.cpp
+index bb9ef1e..ae9f93c 100644
+--- a/RenderDll/XRenderD3D9/D3DTextures.cpp
++++ b/RenderDll/XRenderD3D9/D3DTextures.cpp
+@@ -550,7 +550,7 @@ int SShaderTexUnit::mfSetTexture(int nt)
+         case TO_ENVIRONMENT_CUBE_MAP:
+           {
+             SEnvTexture *cm = NULL;
+-            cm = rd->m_cEF.mfFindSuitableEnvCMap(rd->m_RP.m_pCurObject->GetTranslation(), true, 0, 0);
++            { Vec3d vPos = rd->m_RP.m_pCurObject->GetTranslation(); cm = rd->m_cEF.mfFindSuitableEnvCMap(vPos, true, 0, 0); }
+             if (cm && cm->m_Tex)
+               cm->m_Tex->Set();
+             else
+@@ -561,7 +561,7 @@ int SShaderTexUnit::mfSetTexture(int nt)
+         case TO_ENVIRONMENT_LIGHTCUBE_MAP:
+           {
+             SEnvTexture *cm = NULL;
+-            cm = rd->m_cEF.mfFindSuitableEnvLCMap(rd->m_RP.m_pCurObject->GetTranslation(), true, 0, 0);
++            { Vec3d vPos = rd->m_RP.m_pCurObject->GetTranslation(); cm = rd->m_cEF.mfFindSuitableEnvLCMap(vPos, true, 0, 0); }
+             if (cm && cm->m_Tex)
+               cm->m_Tex->Set();
+             else
+@@ -2844,7 +2844,7 @@ void CD3D9TexMan::UpdateTextureData(STexPic *pic, byte *data, int USize, int VSi
+       wdt >>= 1;
+       hgt >>= 1;
+ 
+-      Exchange(out, (byte *)data);
++      Exchange(out, data);
+       
+       i++;
+     }
+@@ -2898,7 +2898,7 @@ void CD3D9TexMan::UpdateTextureData(STexPic *pic, byte *data, int USize, int VSi
+       hgt >>= 1;
+       MipMap32Bit (ti, (byte *)data, out, wdt, hgt);
+ 
+-      Exchange(out, (byte *)data);
++      Exchange(out, data);
+       
+       i++;
+     }
+@@ -5657,7 +5657,7 @@ void CD3D9TexMan::GenerateNoiseVolumeMap()
+ 
+ VOID WINAPI FillAttenuationTexture(D3DXVECTOR4* pOut, const D3DXVECTOR2* pTexCoord, const D3DXVECTOR2* pTexelSize,	LPVOID pData)
+ {
+-	const unsigned int index = unsigned int(pTexCoord->y * float(NUM_ATTENUATION_FUNCTIONS) * float(BILERP_PROTECTION));
++	const unsigned int index = (unsigned int)(pTexCoord->y * float(NUM_ATTENUATION_FUNCTIONS) * float(BILERP_PROTECTION));
+ 	const unsigned int matNum = index / BILERP_PROTECTION;
+ 
+   if ( matNum <= AF_LINEAR )
+diff --git a/RenderDll/XRenderD3D9/DriverD3D9.cpp b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+index 830dd51..feb703f 100644
+--- a/RenderDll/XRenderD3D9/DriverD3D9.cpp
++++ b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+@@ -593,6 +593,11 @@ void CD3D9Renderer::ChangeLog()
+ 
+ void CD3D9Renderer::BeginFrame()
+ {
++#if defined(LINUX)
++  // Linux port: there is no window procedure; the close button is polled.
++  if (FcWindowCloseRequested())
++    iSystem->Quit();
++#endif
+   //////////////////////////////////////////////////////////////////////
+   // Set up everything so we can start rendering
+   //////////////////////////////////////////////////////////////////////
+@@ -954,6 +959,35 @@ void CD3D9Renderer::FlushHardware()
+   }
+ }
+ 
++#if defined(LINUX)
++#include "fc_testaids.h"
++// Linux port: saves the current back buffer as a PNG (test aid).
++static void FcCaptureBackBuffer(LPDIRECT3DDEVICE9 dev, const char *path)
++{
++  LPDIRECT3DSURFACE9 bb = NULL, sys = NULL;
++  if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)))
++    return;
++  D3DSURFACE_DESC d;
++  bb->GetDesc(&d);
++  if ((d.Format == D3DFMT_A8R8G8B8 || d.Format == D3DFMT_X8R8G8B8) &&
++      SUCCEEDED(dev->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &sys, NULL)) &&
++      SUCCEEDED(dev->GetRenderTargetData(bb, sys)))
++  {
++    D3DLOCKED_RECT lr;
++    if (SUCCEEDED(sys->LockRect(&lr, NULL, D3DLOCK_READONLY)))
++    {
++      bool ok = FcWritePNG(path, (const unsigned char *)lr.pBits, d.Width, d.Height, lr.Pitch, true);
++      sys->UnlockRect();
++      iLog->Log(ok ? "Direct3D 9 renderer: wrote %s" : "Direct3D 9 renderer: could not write %s", path);
++    }
++  }
++  else
++    iLog->Log("Direct3D 9 renderer: cannot capture back buffer format %d", (int)d.Format);
++  SAFE_RELEASE(sys);
++  SAFE_RELEASE(bb);
++}
++#endif
++
+ void CD3D9Renderer::Update()
+ {
+   //////////////////////////////////////////////////////////////////////
+@@ -1028,7 +1062,7 @@ void CD3D9Renderer::Update()
+     if (fg)
+     {
+       fg[nC] = (byte)f;
+-      Graph(fg, 0, hgt-280, wdt, 256, nC, type, "Frame Time", Col_Green, fScale);
++      { CFColor colGreen = Col_Green; Graph(fg, 0, hgt-280, wdt, 256, nC, type, "Frame Time", colGreen, fScale); }
+     }
+     nC++;
+     if (nC == wdt)
+@@ -1698,6 +1732,17 @@ void CD3D9Renderer::Update()
+   }
+ 
+ 
++#if defined(LINUX)
++  // Linux port: test aids (see LinuxPort/src/common/fc_testaids.h).
++  static int s_nPresented = 0;
++  if (m_bSwapBuffers)
++  {
++    std::string shot = FcTestAids::ShotPath(s_nPresented + 1);
++    if (!shot.empty())
++      FcCaptureBackBuffer(m_pd3dDevice, shot.c_str());
++  }
++#endif
++
+   // Flip the back buffer to the front
+   if(m_bSwapBuffers)
+ 	{
+@@ -1715,6 +1760,11 @@ void CD3D9Renderer::Update()
+ 	}
+ 
+ 
++#if defined(LINUX)
++  if (m_bSwapBuffers)
++    FcTestAids::AfterPresent(++s_nPresented, iSystem, "Direct3D 9 renderer");
++#endif
++
+   hReturn = m_pd3dDevice->BeginScene();
+ 
+ 	CheckDeviceLost();
+diff --git a/RenderDll/XRenderD3D9/DriverD3D9.h b/RenderDll/XRenderD3D9/DriverD3D9.h
+index ccdbe62..09fd398 100644
+--- a/RenderDll/XRenderD3D9/DriverD3D9.h
++++ b/RenderDll/XRenderD3D9/DriverD3D9.h
+@@ -35,7 +35,7 @@ The DXRenderer interface Class
+ 
+ //=======================================================================
+ 
+-#if defined(WIN32) && !defined(WIN64)
++#if (defined(WIN32) && !defined(WIN64)) || defined(LINUX)
+ #include "CG/cgD3D9.h"
+ #endif
+ 
+@@ -366,7 +366,7 @@ protected:
+   HWND      m_hWndDesktop;       // The desktop window
+ 
+ #ifdef USE_3DC
+-  HANDLE    m_hLibHandle3DC;
++  HMODULE   m_hLibHandle3DC;	// a module handle (was HANDLE)
+ #endif
+ 
+   LPDIRECT3D9       m_pD3D;              // The main D3D object
+@@ -1780,7 +1780,7 @@ public:
+ 
+   static void CalcMipsAndSize(STexPic *ti);
+ 
+-  static BindNULL(int From)
++  static void BindNULL(int From)
+   {
+     int n = CTexMan::m_nCurStages;
+     CTexMan::m_nCurStages = From;
+diff --git a/RenderDll/XRenderD3D9/DynamicIB.h b/RenderDll/XRenderD3D9/DynamicIB.h
+index 90ff7f5..2cb0f46 100644
+--- a/RenderDll/XRenderD3D9/DynamicIB.h
++++ b/RenderDll/XRenderD3D9/DynamicIB.h
+@@ -40,7 +40,7 @@ template <class Type> class DynamicIB
+       assert((hr == D3D_OK) && (m_pIB));
+     }
+ 
+-    LPDIRECT3DVERTEXBUFFER9 GetInterface() const { return m_pIB; }
++    LPDIRECT3DINDEXBUFFER9 GetInterface() const { return m_pIB; }	// was declared as a vertex buffer
+ 
+     Type* Lock(const unsigned int& theLockCount, int &nOffs)
+     {

@@ -28,6 +28,7 @@ MODULES = {
     "CryMovie": "CryMovie/CryMovie.vcproj",
     "CryFont": "CryFont/CryFont.vcproj",
     "CryInput": "CryInput/CryInput.vcproj",
+    "XRenderD3D9": "RenderDll/XRenderD3D9/XRenderD3D9.vcproj",
     "CrySoundSystem": "CrySoundSystem/CrySoundSystem.vcproj",
     "XRenderNULL": "RenderDll/XRenderNULL/XRenderNULL.vcproj",
 }

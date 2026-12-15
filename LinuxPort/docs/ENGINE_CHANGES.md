@@ -206,3 +206,46 @@ Bugs in the original engine, all platforms:
 * `CrySystem/XConsoleVariable.cpp`: `Set()` copied a string onto itself
   when `Refresh()` passed the variable's own buffer; skipped now.
 
+
+## Direct3D 9 renderer on DXVK (patch 0005)
+
+Bugs in the original engine that only show on Linux:
+
+* MSVC's `%I64x`/`%I64d` in `printf`/`scanf` formats (render shaders,
+  CrySystem, CryNetwork). glibc reads `I64` as "locale digits, width 64",
+  so `sprintf(str32, "(%I64x)", mask)` overflowed a 32-byte buffer (crash
+  while naming the shader cache) and `sscanf("%I64x")` kept only 32 bits of
+  shader mask values. Now `%llx`/`%lld`.
+* `DriverD3D9.h`: `static BindNULL(int)` had no return type. MSVC took it as
+  `int` and ignored the missing `return`; GCC (with `-fpermissive`) did the
+  same but put a trap at the end of the function ("Illegal instruction").
+  Now `void`. `LinuxPort/tools/find_traps.sh` lists every such trap in the
+  built modules.
+* `Cry3DEngine/StatObjCompiler.cpp`: `CompileInNeeded()` had no `return` when
+  `WIN32` is not defined; now returns `true` (no resource compiler on
+  Linux; the files are used as they are).
+
+Port changes:
+
+* `CREFlashBang.cpp`, `CREMotionBlur.cpp`, `Shaders/Parser.cpp`: earlier
+  patches compiled these out for `LINUX` because only the NULL renderer was
+  built. They are now compiled out only for the NULL renderer.
+* `RenderDll/XRenderD3D9`:
+  * `D3DCGVProgram.h`, `D3DCGPShader.h`: on Linux, shaders are compiled by
+    `FcCompileShader` (vkd3d-shader, `LinuxPort/src/d3dx9/shader_compile.cpp`)
+    instead of running `fxc.exe`/`cgc.exe` or the Cg runtime. Vertex programs
+    are compiled row-major as fxc's `/Zpr` did; `ps_1_x` targets become
+    `ps_2_0` (vkd3d cannot write `ps_1_x`). The original code stays for Windows.
+  * `D3DSystem.cpp`: uses DXVK's SDL2 window system; windowed unless
+    `FC_FULLSCREEN=1` (as with the Vulkan renderer); no splash bitmap.
+  * `DriverD3D9.cpp`: closing the window quits the game; test aids
+    (screenshots, console commands, quit after N frames).
+  * `CG/cgD3D9.h`, `DriverD3D9.h`, `DynamicIB.h`, `D3DHDRRender.cpp`,
+    `D3DRendPipeline.cpp`, `D3DTextures.cpp`: type and declaration fixes for
+    GCC (temporaries bound to non-const references, `goto` over an
+    initialisation, an aligned static matrix, an interface type).
+  * `Renderer.cpp`, `JpgImage.cpp`: NVIDIA's DXT library and Intel's JPEG
+    library are Windows-only; the in-tree libjpeg 6 decoder is used, as on
+    Windows x64.
+* `CrySystem/SystemInit.cpp`: renderer selection by `r_Driver`: D3D9 (the
+  default, `xrenderd3d9.so`), `"Vulkan"` (`xrendervk.so`), `"NULL"`.

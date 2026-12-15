@@ -102,4 +102,4 @@ done
 echo
 echo "Done. Build with:"
 echo "  cmake -S \"$here/LinuxPort\" -B build -DCMAKE_BUILD_TYPE=Release -DFARCRY_SOURCE_ROOT=\"$src\""
-echo "  cmake --build build --parallel"
+echo "  cmake --build build --parallel 6"

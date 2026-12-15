@@ -12,13 +12,17 @@ the Far Cry source code or any game files. To use it you need:
 
 * The dedicated server runs: it loads the multiplayer map `mp_cliffside` from
   the retail game data and keeps it running headless.
-* The game client starts and shows the main menu through the new Vulkan
-  renderer, with keyboard and mouse. Levels do not render yet (the 3D part
-  of the renderer is next), and there is no sound.
+* The game client starts, shows the menus and **renders 3D levels** through
+  Crytek's original Direct3D 9 renderer running on DXVK (Direct3D 9 on
+  Vulkan), with keyboard and mouse. Tested so far on the multiplayer map
+  `mp_cliffside`. No sound or video yet; single-player needs the AI (see
+  Known blockers).
 
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
-rates, visual upgrades). The renderer is written new, on Vulkan, so it can
-carry those upgrades later. See [LinuxPort/README.md](LinuxPort/README.md)
+rates, visual upgrades). For the faithful port the game uses its own D3D9
+renderer through DXVK, so it looks as it did on Windows. A new renderer
+written directly on Vulkan (started in `LinuxPort/src/render_vk`, menus only
+so far) will replace it during modernisation, to carry those upgrades. See [LinuxPort/README.md](LinuxPort/README.md)
 for module-by-module status and the full roadmap.
 
 ## Contents
@@ -32,12 +36,23 @@ for module-by-module status and the full roadmap.
 
 ## Build
 
-Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13),
-SDL2, the Vulkan headers and loader, glslang and zlib:
+Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13 and
+16), SDL2, the Vulkan headers and loader, glslang, zlib, vkd3d 2.1+ (its HLSL
+shader compiler replaces Microsoft's and NVIDIA's) and, to build DXVK,
+meson and ninja:
 
 ```sh
-sudo pacman -S git cmake gcc sdl2 vulkan-headers vulkan-icd-loader glslang zlib   # Arch, CachyOS
-sudo apt install git cmake g++ libsdl2-dev libvulkan-dev glslang-tools zlib1g-dev # Debian, Ubuntu
+sudo pacman -S --needed git cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib vkd3d meson ninja   # Arch, CachyOS
+```
+
+(On Arch-based systems `zlib` may already be provided by `zlib-ng-compat`;
+that is fine. On Debian/Ubuntu the vkd3d in the archive may be older than
+2.1.)
+
+DXVK Native's Direct3D 9 library is built once with the script (a few minutes):
+
+```sh
+farcry1-linux/scripts/build-dxvk.sh ~/fc-deps/dxvk
 ```
 
 ```sh
@@ -45,7 +60,8 @@ git clone <this repository> farcry1-linux
 farcry1-linux/scripts/apply.sh /path/to/Far-Cry-1-Source-Full     # patches it in place
 
 cmake -S farcry1-linux/LinuxPort -B build -DCMAKE_BUILD_TYPE=Release \
-      -DFARCRY_SOURCE_ROOT=/path/to/Far-Cry-1-Source-Full
+      -DFARCRY_SOURCE_ROOT=/path/to/Far-Cry-1-Source-Full \
+      -DFARCRY_DXVK_PREFIX=$HOME/fc-deps/dxvk
 cmake --build build --parallel 6     # about one job per 5 GB of RAM
 ctest --test-dir build --output-on-failure
 farcry1-linux/LinuxPort/tools/check_symbols.sh build/bin
@@ -60,9 +76,17 @@ an unpatched copy.
 ## Running the game client
 
 ```sh
-cp build/bin/*.so build/bin/farcry /path/to/FarCry/bin64linux/
+mkdir -p /path/to/FarCry/bin64linux
+cp build/bin/*.so* build/bin/farcry /path/to/FarCry/bin64linux/
 /path/to/FarCry/bin64linux/farcry
 ```
+
+`build/bin` includes a copy of DXVK's `libdxvk_d3d9.so.0`, which goes into
+the same folder.
+
+The renderer is chosen with `r_Driver` in `system.cfg`: the default is the
+Direct3D 9 renderer on DXVK; `r_Driver = "Vulkan"` selects the new Vulkan
+renderer (menus only for now) and `r_Driver = "NULL"` draws nothing.
 
 `/path/to/FarCry` is your game installation; it needs to be complete
 (including `FCData/Textures.pak` and `Languages/`). The resolution comes
@@ -99,8 +123,8 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
   release, including its core. A stand-in AI module with no AI behaviour is
   built instead, which is enough for multiplayer maps; single-player needs
   the AI found or rebuilt.
-* **3D renderer:** the Vulkan renderer draws menus, text and textures; the
-  game world (terrain, objects, characters, effects) is the next step.
+* **Shaders:** the game's shaders are compiled at run time by vkd3d. One
+  hand-written shader (`CGRCBump_ReflLight_Overlay`) is not supported yet.
 * **Audio and video** use closed Windows libraries (Crytek's FMOD-based
   sound library, Bink, DivX) and need new backends (OpenAL, open video
   decoders).

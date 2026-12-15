@@ -1213,6 +1213,32 @@ void CVKRenderer::Update()
     DestroyBuffer(readback);
   }
 
+  // Test aid: FC_EXEC="<frame>:<command>;<command>..." runs console commands
+  // once that frame has been presented, as if typed.
+  if (const char *ex = getenv("FC_EXEC"))
+  {
+    int at = atoi(ex);
+    const char *cmds = strchr(ex, ':');
+    if (cmds && m_nFrame == at)
+    {
+      std::string all(cmds + 1);
+      size_t start = 0;
+      while (start <= all.size())
+      {
+        size_t end = all.find(';', start);
+        if (end == std::string::npos)
+          end = all.size();
+        std::string c = all.substr(start, end - start);
+        if (!c.empty())
+        {
+          fprintf(stderr, "[vk] exec: %s\n", c.c_str());
+          iConsole->ExecuteString(c.c_str());
+        }
+        start = end + 1;
+      }
+    }
+  }
+
   if (m_QuitAfterFrames && m_nFrame >= m_QuitAfterFrames)
   {
     iLog->Log("Vulkan renderer: FC_QUIT_AFTER_FRAMES reached (%d)", m_nFrame);
