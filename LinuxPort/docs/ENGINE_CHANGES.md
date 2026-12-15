@@ -249,3 +249,26 @@ Port changes:
     Windows x64.
 * `CrySystem/SystemInit.cpp`: renderer selection by `r_Driver`: D3D9 (the
   default, `xrenderd3d9.so`), `"Vulkan"` (`xrendervk.so`), `"NULL"`.
+
+## Sound stand-in, shader cache, new files (patch 0006)
+
+* `CrySystem/SystemInit.cpp`: Crytek's Linux code (written for the dedicated
+  server) never created a sound system. The game client calls the sound and
+  music systems in about 60 places without checking for NULL; the first one
+  hit was closing the in-game menu (`CXGame::MenuOff`, crash on Esc). The
+  client now loads `crysoundsystem.so` as on Windows. Until the OpenAL
+  module exists, that is a silent stand-in (`LinuxPort/src/null_sound/`).
+  The server does not call `InitSound` and is unchanged.
+* `RenderDll/Common/Shaders/ShaderCore.cpp`: compiled shaders are cached in
+  `$XDG_CACHE_HOME/farcry1-linux/shaders-d3d9-<n>/` (default
+  `~/.cache/…`) instead of the game's `Shaders/Cache/`. A game folder can
+  hold a cache written on Windows; its entries are fxc/cgc assembly listings,
+  which this build cannot load, so about 60 shaders (fog, shadows, glare,
+  water, …) failed. The number changes whenever the shader compiler's output
+  changes. The Steam folder is no longer written to.
+* `CrySystem/CryPak.cpp` (`AdjustFileName`): for a file that does not exist
+  yet, the folders that do exist are now matched case-insensitively. The
+  engine lowercases some names (shader cache files), so a new file went to a
+  lowercase folder that did not exist next to the real one, the open failed,
+  and the binary shader cache code then used the missing file handle (crash
+  loading the player model).

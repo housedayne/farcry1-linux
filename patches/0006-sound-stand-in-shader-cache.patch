@@ -1,0 +1,86 @@
+diff --git a/CrySystem/CryPak.cpp b/CrySystem/CryPak.cpp
+index 74565d5..6e0259e 100644
+--- a/CrySystem/CryPak.cpp
++++ b/CrySystem/CryPak.cpp
+@@ -262,7 +262,17 @@ const char* CCryPak::AdjustFileName(const char *src, char *dst, unsigned nFlags,
+ 		strcpy(dst, fileName.c_str());
+ 	}
+ 	else
+-		strcpy(dst, adjustedFilename.c_str());
++	{
++		// Linux port: a file about to be created. Use the real spelling of the
++		// folders that already exist, or the file lands in a folder whose name
++		// differs only in case and does not exist (the engine lowercases some
++		// names, e.g. shader cache files).
++		fileName = adjustedFilename;
++		if (getFilenameNoCase(dst, fileName, true))
++			strcpy(dst, fileName.c_str());
++		else
++			strcpy(dst, adjustedFilename.c_str());
++	}
+ 	if ((nFlags & FLAGS_ADD_TRAILING_SLASH) && pEnd > dst && (pEnd[-1]!=g_cNativeSlash && pEnd[-1]!=g_cNonNativeSlash))
+ #else
+ 	// p now points to the end of string
+diff --git a/CrySystem/SystemInit.cpp b/CrySystem/SystemInit.cpp
+index b28c8a0..9224f35 100644
+--- a/CrySystem/SystemInit.cpp
++++ b/CrySystem/SystemInit.cpp
+@@ -536,7 +536,7 @@ bool CSystem::InitRenderer(WIN_HINSTANCE hinst, WIN_HWND hwnd,const char *szCmdL
+ /////////////////////////////////////////////////////////////////////////////////
+ bool CSystem::InitSound(WIN_HWND hwnd)
+ {
+-#if !defined(LINUX)
++#if 1	// Linux port: was !defined(LINUX). The client loads crysoundsystem.so (a silent stand-in for now); the server never calls InitSound
+ #ifndef _XBOX
+ 	m_dll.hSound = LoadDLL(DLL_SOUND);
+ 	if(!m_dll.hSound)
+diff --git a/RenderDll/Common/Shaders/ShaderCore.cpp b/RenderDll/Common/Shaders/ShaderCore.cpp
+index c01cb3e..37bafad 100644
+--- a/RenderDll/Common/Shaders/ShaderCore.cpp
++++ b/RenderDll/Common/Shaders/ShaderCore.cpp
+@@ -727,7 +727,45 @@ void CShader::mfInit (void)
+     //m_RefEfsLoaded.resize(1024);
+     strcpy(m_ShadersPath[0], "Shaders/Scripts/");
+     strcpy(m_ShadersPath[1], "Shaders/HWScripts/");
++#if defined(LINUX) && !defined(NULL_RENDERER)
++    // Linux port: compiled shaders are cached in the user's cache folder
++    // ($XDG_CACHE_HOME or ~/.cache, then farcry1-linux/shaders-d3d9-<n>/).
++    // A game folder can hold a cache written on Windows (fxc/cgc output in
++    // assembly form), which this build cannot load; a folder of its own also
++    // keeps the Steam folder untouched. Bump the number when the shader
++    // compiler's output changes.
++    {
++      static const char *kCacheName = "farcry1-linux/shaders-d3d9-1/";
++      char base[128] = "";
++      const char *xdg = getenv("XDG_CACHE_HOME");
++      const char *home = getenv("HOME");
++      if (xdg && *xdg)
++        snprintf(base, sizeof(base), "%s/", xdg);
++      else if (home && *home)
++        snprintf(base, sizeof(base), "%s/.cache/", home);
++      char path[256];
++      if (*base && snprintf(path, sizeof(path), "%s%s", base, kCacheName) < (int)sizeof(m_ShadersCache) - 16)
++      {
++        // Create every level, then the two subfolders the renderer writes to.
++        for (char *p = path + 1; *p; p++)
++          if (*p == '/')
++          {
++            *p = 0;
++            mkdir(path, 0755);
++            *p = '/';
++          }
++        char sub[300];
++        snprintf(sub, sizeof(sub), "%sCGPShaders", path); mkdir(sub, 0755);
++        snprintf(sub, sizeof(sub), "%sCGVShaders", path); mkdir(sub, 0755);
++        strcpy(m_ShadersCache, path);
++      }
++      else
++        strcpy(m_ShadersCache, "Shaders/Cache/Linux/");
++      iLog->Log("Shader cache: %s", m_ShadersCache);
++    }
++#else
+     strcpy(m_ShadersCache, "Shaders/Cache/");
++#endif
+ 
+     CShader::m_Nums = 0;
+     CShader::m_MaxNums = (MAX_SHADERS - 256) - 1;

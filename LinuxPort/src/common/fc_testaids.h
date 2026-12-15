@@ -2,7 +2,7 @@
 // variables, for automated and remote testing):
 //   FC_SCREENSHOT_FRAMES=60,300   capture these presented frames as PNG
 //   FC_SCREENSHOT_DIR=dir         where those captures go (default: cwd)
-//   FC_EXEC="300:\cmd a;\cmd b"   run console commands after that frame
+//   FC_EXEC="300:cmd a;cmd b|900:cmd c"  run console commands after those frames
 //   FC_QUIT_AFTER_FRAMES=900      quit after that many frames
 #pragma once
 #include <string>

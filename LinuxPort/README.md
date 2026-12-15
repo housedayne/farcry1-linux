@@ -115,11 +115,14 @@ For testing, these environment variables are read by the renderers:
 | `FC_SCREENSHOT_FRAMES=60,300` | Save those frames as PNG files. |
 | `FC_SCREENSHOT_DIR=dir` | Where to save them (default: the game folder). |
 | `FC_QUIT_AFTER_FRAMES=n` | Quit after `n` frames. |
-| `FC_EXEC="25:g_gametype FFA;start_server mp_cliffside"` | Run console commands (no backslash) after that frame. |
+| `FC_EXEC="600:g_gametype FFA;start_server mp_cliffside"` | Run console commands (no backslash) after that frame. Several groups: `"600:cmd|900:cmd"`. Lines starting with `#` run as Lua. On a fast GPU use a frame of a few hundred, so the game has finished starting. |
 | `FC_FULLSCREEN=1` | Allow fullscreen when `r_Fullscreen` is set. |
 | `FC_VK_VALIDATION=1` | Vulkan renderer: enable the Vulkan validation layer. |
 | `FC_VK_DEVICE=i` | Vulkan renderer: use the `i`th Vulkan device instead of the first discrete GPU. |
 | `FC_VK_TEST_TEXTURE=path` | Vulkan renderer: draw that game texture over the menu. |
+
+Compiled shaders are cached in `~/.cache/farcry1-linux/` (the first start
+of a level is slower while they compile). Deleting that folder is always safe.
 
 DXVK's own settings (`DXVK_HUD=fps`, `DXVK_LOG_LEVEL`, a `dxvk.conf` next to
 the game) work as usual.
@@ -145,7 +148,7 @@ the game) work as usual.
 | farcry | yes | Client launcher (`src/launcher/`), replaces `FARCRY/Main.cpp`'s `WinMain` |
 | farcry_server | yes | Crytek's Linux dedicated-server `main()` |
 | CryAISystem | stand-in | 13 of its 21 source files are missing; a no-op AI module is built instead (see below) |
-| CrySoundSystem | no | Links Crytek's closed `crysound` (FMOD 3) library; needs an OpenAL backend |
+| CrySoundSystem | stand-in | The real module links Crytek's closed `crysound` (FMOD 3) library. A silent `crysoundsystem.so` (`src/null_sound/`) is built instead until the OpenAL backend exists |
 | XRenderOGL | not built | OpenGL renderer; not needed |
 
 "Builds" means it compiles and links, and `check_symbols.sh` finds no
@@ -190,6 +193,7 @@ have no AI characters. Single-player needs the real AI.
 * `src/common/` — test aids shared by the renderers.
 * `src/render_vk/` — the Vulkan renderer (see "Renderer design" below).
 * `src/null_ai/` — the stand-in AI module.
+* `src/null_sound/` — the silent stand-in sound module.
 * `tests/` — `platform_tests`, `winbase_tests` and `dinput_tests`. They do not use `assert`,
   so they also check in Release builds. Both are clean under
   AddressSanitizer/UBSan and ThreadSanitizer.

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <vector>
+#include <utility>
 #include <zlib.h>
 
 namespace
@@ -17,8 +18,7 @@ namespace
     std::vector<int> shots;
     std::string shotDir;
     int quitAfter = 0;
-    int execFrame = -1;
-    std::string execCmds;
+    std::vector<std::pair<int, std::string> > execs;   // (frame, "cmd;cmd")
     Settings()
     {
       if (const char *s = getenv("FC_SCREENSHOT_FRAMES"))
@@ -31,8 +31,22 @@ namespace
         }
       if (const char *s = getenv("FC_SCREENSHOT_DIR")) shotDir = s;
       if (const char *s = getenv("FC_QUIT_AFTER_FRAMES")) quitAfter = atoi(s);
+      // FC_EXEC="frame:cmd;cmd|frame:cmd..."
       if (const char *s = getenv("FC_EXEC"))
-        if (const char *c = strchr(s, ':')) { execFrame = atoi(s); execCmds = c + 1; }
+      {
+        std::string all(s);
+        size_t start = 0;
+        while (start < all.size())
+        {
+          size_t end = all.find('|', start);
+          if (end == std::string::npos) end = all.size();
+          std::string g = all.substr(start, end - start);
+          size_t colon = g.find(':');
+          if (colon != std::string::npos)
+            execs.push_back(std::make_pair(atoi(g.c_str()), g.substr(colon + 1)));
+          start = end + 1;
+        }
+      }
     }
   };
   Settings &Get() { static Settings s; return s; }
@@ -70,18 +84,21 @@ std::string FcTestAids::ShotPath(int frame)
 void FcTestAids::AfterPresent(int frame, ISystem *system, const char *rendererName)
 {
   Settings &s = Get();
-  if (frame == s.execFrame && system && system->GetIConsole())
+  for (size_t i = 0; i < s.execs.size(); i++)
   {
+    if (s.execs[i].first != frame || !system || !system->GetIConsole())
+      continue;
+    const std::string &cmds = s.execs[i].second;
     size_t start = 0;
-    while (start <= s.execCmds.size())
+    while (start <= cmds.size())
     {
-      size_t end = s.execCmds.find(';', start);
-      if (end == std::string::npos) end = s.execCmds.size();
-      std::string c = s.execCmds.substr(start, end - start);
+      size_t end = cmds.find(';', start);
+      if (end == std::string::npos) end = cmds.size();
+      std::string c = cmds.substr(start, end - start);
       if (!c.empty())
       {
         fprintf(stderr, "[%s] exec: %s\n", rendererName, c.c_str());
-        system->GetIConsole()->ExecuteString(c.c_str());
+        system->GetIConsole()->ExecuteString(c.c_str(), false, true);   // test aid: allow #Lua lines
       }
       start = end + 1;
     }

@@ -61,6 +61,13 @@ set_target_properties(CryAISystemNull PROPERTIES PREFIX "" OUTPUT_NAME cryaisyst
                       POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(CryAISystemNull PRIVATE farcry_engine_flags)
 
+# Silent stand-in for CrySoundSystem (closed FMOD 3 library); see
+# LinuxPort/src/null_sound/NullSoundSystem.cpp. Built as crysoundsystem.so.
+add_library(CrySoundSystemNull MODULE ${CMAKE_CURRENT_LIST_DIR}/../src/null_sound/NullSoundSystem.cpp)
+set_target_properties(CrySoundSystemNull PROPERTIES PREFIX "" OUTPUT_NAME crysoundsystem SUFFIX ".so"
+                      POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(CrySoundSystemNull PRIVATE farcry_engine_flags)
+
 # Game client launcher (replaces FARCRY/Main.cpp's WinMain on Linux).
 # Install layout: <game folder>/bin64linux/farcry plus the modules.
 add_executable(farcry ${CMAKE_CURRENT_LIST_DIR}/../src/launcher/main.cpp)

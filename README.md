@@ -127,7 +127,8 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
   the AI found or rebuilt.
 * **Shaders:** the game's shaders are compiled at run time by vkd3d. One
   hand-written shader (`CGRCBump_ReflLight_Overlay`) is not supported yet.
-* **Audio and video** use closed Windows libraries (Crytek's FMOD-based
+* **Audio and video** (the game runs silent for now, with a stand-in sound
+  module) use closed Windows libraries (Crytek's FMOD-based
   sound library, Bink, DivX) and need new backends (OpenAL, open video
   decoders).
 
