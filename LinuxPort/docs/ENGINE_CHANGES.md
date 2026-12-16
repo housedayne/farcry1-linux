@@ -358,6 +358,12 @@ soundtrack plays on an SDL audio device of its own.
   the contact case silently corrupted memory in collisions. The index is now
   computed first.
 
+## Assert messages (patch 0012)
+
+* `CryGame/StdAfx.h`: Crytek's Linux `assert`/`ASSERT` print a failed check
+  and carry on; the message now names the file and line
+  (`Assert: ' 0 ' has failed (XArea.cpp:261)`), so a report can be traced.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

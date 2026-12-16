@@ -1,0 +1,16 @@
+diff --git a/CryGame/StdAfx.h b/CryGame/StdAfx.h
+index 22ac826..b044e9d 100644
+--- a/CryGame/StdAfx.h
++++ b/CryGame/StdAfx.h
+@@ -153,9 +153,9 @@ _inline void __cdecl __CRYTEKDLL_TRACE(const char *sFormat, ... )
+ 
+ #if defined(LINUX)
+ #undef assert
+-#define assert(exp) (void)( (exp) || (printf("Assert: ' %s ' has failed\n", #exp), 0) )
++#define assert(exp) (void)( (exp) || (printf("Assert: ' %s ' has failed (%s:%d)\n", #exp, __FILE__, __LINE__), 0) )
+ #undef ASSERT
+-#define ASSERT(exp) (void)( (exp) || (printf("Assert: ' %s ' has failed\n", #exp), 0) )
++#define ASSERT(exp) (void)( (exp) || (printf("Assert: ' %s ' has failed (%s:%d)\n", #exp, __FILE__, __LINE__), 0) )
+ #endif
+ 
+ #ifndef PS2
