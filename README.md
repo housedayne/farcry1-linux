@@ -103,6 +103,16 @@ desktop black; set `FC_FULLSCREEN=1` to allow fullscreen. A Vulkan 1.3 driver is
 drivers). Testing options are listed in
 [LinuxPort/README.md](LinuxPort/README.md#running-the-game-client).
 
+### Widescreen and field of view
+
+Screens wider than 4:3 show more at the sides ("Hor+") instead of losing the
+top and bottom as the original did. Settings (console, or `game.cfg`):
+
+| Setting | Default | |
+|---|---|---|
+| `cl_fov` | `90` | Field of view in degrees (60-130), as at 4:3; 90 is the original. Scope zoom keeps its ratios. |
+| `r_WidescreenHUD` | `1` | HUD and menus keep their 4:3 shape, centred; `0` stretches them as the original did. |
+
 ## Running the dedicated server
 
 ```sh

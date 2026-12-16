@@ -1,0 +1,578 @@
+diff --git a/CryCommon/Cry_Camera.h b/CryCommon/Cry_Camera.h
+index 4c98fe2..d775971 100644
+--- a/CryCommon/Cry_Camera.h
++++ b/CryCommon/Cry_Camera.h
+@@ -265,6 +265,11 @@ public:
+ 	inline float GetFov() const { return(m_fov); }	
+ 
+ 	inline float GetProjRatio() const { return(m_ProjectionRatio); }
++	//! Linux port: the vertical field of view is m_fov times this. Crytek used
++	//! the projection ratio itself, so wider screens lost height ("Vert-").
++	//! Views wider than 4:3 keep the 4:3 vertical view and gain width ("Hor+");
++	//! 4:3, 5:4 and square views (cube maps) are unchanged.
++	inline float GetVFovRatio() const { return m_ProjectionRatio < 0.75f ? 0.75f : m_ProjectionRatio; }
+ 	inline void	SetProjRatio(float	fProjectionRatio) { m_ProjectionRatio=fProjectionRatio; }
+ 
+ 	inline void	SetScale(const Vec3 &newscale)	{ m_Scale=newscale; }
+@@ -362,7 +367,7 @@ inline void CCamera::Update(int nWidth=-1,int nHeight=-1) {
+ 
+ 	//calculate the Left/Top edge of the Projection plane (relative to camerapos (0,0,0) and not rotated) 
+ 	m_edge_plt.x	=-m_ViewSurfaceX*0.5f; 
+-	m_edge_plt.y	= cry_cosf(m_fov*m_ProjectionRatio*0.5f) / cry_sinf(m_fov*m_ProjectionRatio*0.5f) * m_ViewSurfaceZ*0.50f;
++	m_edge_plt.y	= cry_cosf(m_fov*GetVFovRatio()*0.5f) / cry_sinf(m_fov*GetVFovRatio()*0.5f) * m_ViewSurfaceZ*0.50f;
+ 	m_edge_plt.z	= m_ViewSurfaceZ*0.5f;
+ 
+ 	//	m_edge_plt.x	+=100;
+diff --git a/CryCommon/IRenderer.h b/CryCommon/IRenderer.h
+index 310346c..38c0f92 100644
+--- a/CryCommon/IRenderer.h
++++ b/CryCommon/IRenderer.h
+@@ -1031,6 +1031,11 @@ struct IRenderer//: public IRendererCallbackServer
+ 
+ 	virtual float ScaleCoordX(float value)=0;
+ 	virtual float ScaleCoordY(float value)=0;
++	//! Linux port: a horizontal position (not a size) on the 800x600 virtual
++	//! screen to pixels. On screens wider than 4:3 the virtual screen is scaled
++	//! uniformly and centred (r_WidescreenHUD), so positions get an offset
++	//! that sizes must not get.
++	virtual float ScalePosX(float value)=0;
+ 
+ 	virtual void	SetState(int State)=0;
+ 
+diff --git a/CryFont/FFont.cpp b/CryFont/FFont.cpp
+index 9e99d85..6d68cdc 100644
+--- a/CryFont/FFont.cpp
++++ b/CryFont/FFont.cpp
+@@ -478,7 +478,7 @@ void CFFont::DrawStringW(float fBaseX, float fBaseY, const wchar_t *szMsg, const
+ 		{
+ 			vSize.x = pRenderer->ScaleCoordX(vSize.x);
+ 			vSize.y = pRenderer->ScaleCoordY(vSize.y);
+-			vBaseXY.x = pRenderer->ScaleCoordX(vBaseXY.x);
++			vBaseXY.x = pRenderer->ScalePosX(vBaseXY.x);	// Linux port: a position (r_WidescreenHUD)
+ 			vBaseXY.y = pRenderer->ScaleCoordY(vBaseXY.y);
+ 		}
+ 
+diff --git a/CryGame/Game.cpp b/CryGame/Game.cpp
+index cdff3d3..bb639c1 100644
+--- a/CryGame/Game.cpp
++++ b/CryGame/Game.cpp
+@@ -774,8 +774,44 @@ bool CXGame::IsInPause(IProcess *pProcess)
+ 
+ //////////////////////////////////////////////////////////////////////
+ //! update all game and children
++//////////////////////////////////////////////////////////////////////////
++// Linux port: cl_fov. The scripts ask for absolute angles (90 degrees, or
++// 90/zoom for scopes); the local player's camera gets them times cl_fov/90.
++float CXGame::GetFovScale()
++{
++	float f = cl_fov ? cl_fov->GetFVal() : 90.0f;
++	if (f < 60.0f) f = 60.0f;
++	if (f > 130.0f) f = 130.0f;
++	return f / 90.0f;
++}
++
++void CXGame::SetPlayerCameraFov(float fRequested, bool bForce)
++{
++	m_fRequestedPlayerFov = fRequested;
++	m_fAppliedFovScale = GetFovScale();
++	float fFOV = fRequested * m_fAppliedFovScale;
++	if (fFOV > 3.0f) fFOV = 3.0f;
++	if (!m_pClient || !m_pClient->m_pISystem)
++		return;
++	IEntity *pEntity = m_pClient->m_pISystem->GetLocalPlayer();
++	if (!pEntity || !pEntity->GetCamera())
++		return;
++	IEntityCamera *pCamera = pEntity->GetCamera();
++	if (bForce || fabs(fFOV-pCamera->GetFov())>0.001f)
++	{
++		IRenderer *pRenderer = m_pSystem->GetIRenderer();
++		pCamera->SetFov(fFOV,pRenderer->GetWidth(),pRenderer->GetHeight());
++		pCamera->GetCamera().Init(pRenderer->GetWidth(),pRenderer->GetHeight(),fFOV);
++		pCamera->GetCamera().Update();
++	}
++}
++
+ bool CXGame::Update()
+ {
++	// Linux port: apply a changed cl_fov at once.
++	if (m_fRequestedPlayerFov > 0 && GetFovScale() != m_fAppliedFovScale)
++		SetPlayerCameraFov(m_fRequestedPlayerFov, true);
++
+ 	if (!m_nDEBUG_TIMING)
+ 	{
+ 		m_fDEBUG_STARTTIMER = m_pSystem->GetITimer()->GetAsyncCurTime();
+diff --git a/CryGame/Game.h b/CryGame/Game.h
+index 6e86af6..872213d 100644
+--- a/CryGame/Game.h
++++ b/CryGame/Game.h
+@@ -581,6 +581,13 @@ public:
+ 	ICVar* cl_ThirdPersonOffsAngVert;
+ 
+ 	ICVar* cl_scope_flare;
++	// Linux port: the player's field of view in degrees (90 = original).
++	// Zoom levels are scaled with it; see SetPlayerCameraFov.
++	ICVar* cl_fov = nullptr;
++	float m_fRequestedPlayerFov = 0;	// radians, as the scripts asked for it
++	float m_fAppliedFovScale = 1;
++	float GetFovScale();
++	void SetPlayerCameraFov(float fRequested, bool bForce=false);
+ 	ICVar* cl_lazy_weapon;
+ 	ICVar* cl_weapon_fx;
+ 	ICVar* cl_projectile_light;
+diff --git a/CryGame/GameActionInput.cpp b/CryGame/GameActionInput.cpp
+index baef9f8..ca72648 100644
+--- a/CryGame/GameActionInput.cpp
++++ b/CryGame/GameActionInput.cpp
+@@ -414,6 +414,12 @@ void CXGame::InitConsoleVars()
+ 		"Usage: g_internet_simulator_packetloss 2"
+ 		"Default value is 0.");
+ #endif
++	cl_fov = GetISystem()->GetIConsole()->CreateVariable("cl_fov","90",VF_DUMPTODISK,
++		"Linux port: the player's field of view in degrees (horizontal, at 4:3;\n"
++		"wider screens see more at the sides). Zoom levels scale with it.\n"
++		"Usage: cl_fov [60..130]\n"
++		"Default value is 90 (the original game).");
++
+ 	cl_scope_flare = GetISystem()->GetIConsole()->CreateVariable("cl_scope_flare","1",0,
+ 		"Draw a flare at the weapon's scope.\n"
+ 		"Usage: cl_scope_flare 0/1"
+diff --git a/CryGame/IngameDialog.cpp b/CryGame/IngameDialog.cpp
+index d85d83c..cdb5911 100644
+--- a/CryGame/IngameDialog.cpp
++++ b/CryGame/IngameDialog.cpp
+@@ -70,7 +70,7 @@ bool CIngameDialog::Init(CIngameDialogMgr *pMgr, int nId, ISystem *pSystem, int
+ 	else
+ 		Size=m_pFont->GetTextSizeW(swText.c_str());
+ 
+-	m_fW=Size.x*(800.0f/m_pRenderer->GetWidth());
++	m_fW=Size.x/m_pRenderer->ScaleCoordX(1.0f);	// Linux port: r_WidescreenHUD
+ 	m_fH=Size.y*(600.0f/m_pRenderer->GetHeight());
+ 	m_pMgr=pMgr;
+ 	m_nId=nId;
+diff --git a/CryGame/ScriptObjectGame.cpp b/CryGame/ScriptObjectGame.cpp
+index 5e1febe..c55f4c8 100644
+--- a/CryGame/ScriptObjectGame.cpp
++++ b/CryGame/ScriptObjectGame.cpp
+@@ -2987,24 +2987,7 @@ int CScriptObjectGame::SetCameraFov(IFunctionHandler *pH)
+ 	CHECK_PARAMETERS(1);
+ 	float fFOV;
+ 	pH->GetParam(1,fFOV);
+-	IEntity *pEntity;;
+-	CXClient *pClient=m_pGame->GetClient();
+-	pEntity=pClient->m_pISystem->GetLocalPlayer();
+-	if(pEntity)
+-	{
+-		if(pEntity->GetCamera())
+-		{
+-
+-			IEntityCamera *pCamera=pEntity->GetCamera();
+-			if (pCamera && (fabs(fFOV-pCamera->GetFov())>0.001f))
+-			{
+-
+-				pCamera->SetFov(fFOV,m_pRenderer->GetWidth(),m_pRenderer->GetHeight());
+-				pCamera->GetCamera().Init(m_pRenderer->GetWidth(),m_pRenderer->GetHeight(),fFOV);
+-				pCamera->GetCamera().Update();
+-			}
+-		}
+-	}
++	m_pGame->SetPlayerCameraFov(fFOV);
+ 	return pH->EndFunction();
+ }
+ 
+diff --git a/CryGame/UIStatic.cpp b/CryGame/UIStatic.cpp
+index cf3d2f6..21457c6 100644
+--- a/CryGame/UIStatic.cpp
++++ b/CryGame/UIStatic.cpp
+@@ -296,7 +296,7 @@ int CUIStatic::Draw(int iPass)
+ 
+ 		pRenderer->SetState(GS_NODEPTHTEST);
+ 
+-		int iX = (int)(pRenderer->ScaleCoordX(pAbsoluteRect.fLeft) + 0.5f);
++		int iX = (int)(pRenderer->ScalePosX(pAbsoluteRect.fLeft) + 0.5f);
+ 		int iY = (int)(pRenderer->ScaleCoordY(pAbsoluteRect.fTop) + 0.5f);
+ 		int iW = (int)(pRenderer->ScaleCoordX(pAbsoluteRect.fWidth) + 0.5f);
+ 		int iH = (int)(pRenderer->ScaleCoordY(pAbsoluteRect.fHeight) + 0.5f);
+diff --git a/CryGame/UISystem.cpp b/CryGame/UISystem.cpp
+index 6cf891f..195769d 100644
+--- a/CryGame/UISystem.cpp
++++ b/CryGame/UISystem.cpp
+@@ -229,10 +229,7 @@ int	CUISystem::Create(IGame *pGame, ISystem *pSystem, IScriptSystem *pScriptSyst
+ 	m_pInput = m_pSystem->GetIInput();
+ 	m_pLog = m_pSystem->GetILog();
+ 
+-	m_fVirtualToRealX = (double)m_pRenderer->GetWidth() / 800.0;
+-	m_fVirtualToRealY = (double)m_pRenderer->GetHeight() / 600.0;
+-	m_fRealToVirtualX = 800.0 / (double)m_pRenderer->GetWidth();
+-	m_fRealToVirtualY = 600.0 / (double)m_pRenderer->GetHeight();
++	UpdateVirtualScale();
+ 
+ 	TRACE("rtvx: %f rtvy: %f vtrx: %f vtry: %f", m_fRealToVirtualX, m_fRealToVirtualY, m_fVirtualToRealX, m_fVirtualToRealY);
+ 
+@@ -308,10 +305,7 @@ void CUISystem::Update()
+ 
+ 	if (m_pRenderer)
+ 	{
+-		m_fVirtualToRealX = (double)m_pRenderer->GetWidth() / 800.0f;
+-		m_fVirtualToRealY = (double)m_pRenderer->GetHeight() / 600.0f;
+-		m_fRealToVirtualX = 800.0f / (double)m_pRenderer->GetWidth();
+-		m_fRealToVirtualY = 600.0f / (double)m_pRenderer->GetHeight();
++		UpdateVirtualScale();
+ 	}
+ 	else
+ 	{
+@@ -878,10 +872,7 @@ int CUISystem::Reload(int iFrameDelta)
+ 	Release();
+ 	Reset();
+ 
+-	m_fVirtualToRealX = (double)m_pRenderer->GetWidth() / 800.0;
+-	m_fVirtualToRealY = (double)m_pRenderer->GetHeight() / 600.0;
+-	m_fRealToVirtualX = 800.0 / (double)m_pRenderer->GetWidth();
+-	m_fRealToVirtualY = 600.0 / (double)m_pRenderer->GetHeight();
++	UpdateVirtualScale();
+ 
+ 	TRACE("rtvx: %f rtvy: %f vtrx: %f vtry: %f", m_fRealToVirtualX, m_fRealToVirtualY, m_fVirtualToRealX, m_fVirtualToRealY);
+ 
+@@ -1427,6 +1418,18 @@ int CUISystem::SetMouseXY(float fX, float fY)
+ 	return 1;
+ }
+ 
++//------------------------------------------------------------------------------------------------- 
++// Linux port (r_WidescreenHUD): the 800x600 virtual screen as the renderer maps
++// it, uniformly scaled and centred on wide screens.
++void CUISystem::UpdateVirtualScale()
++{
++	m_fVirtualToRealX = m_pRenderer->ScaleCoordX(1.0f);
++	m_fVirtualToRealY = (double)m_pRenderer->GetHeight() / 600.0;
++	m_fRealToVirtualX = 1.0 / m_fVirtualToRealX;
++	m_fRealToVirtualY = 600.0 / (double)m_pRenderer->GetHeight();
++	m_fVirtualOffsetX = m_pRenderer->ScalePosX(0.0f);
++}
++
+ //------------------------------------------------------------------------------------------------- 
+ vector2f CUISystem::GetMouseXY()
+ {
+@@ -2373,7 +2376,7 @@ int CUISystem::SetScissor(const UIRect *pRect)
+ 	{
+ 		if (m_bDrawing)
+ 		{
+-			float x = (float)floor(m_fVirtualToRealX * m_pCurrentDrawRect.fLeft);
++			float x = (float)floor(m_fVirtualToRealX * m_pCurrentDrawRect.fLeft) + m_fVirtualOffsetX;
+ 			float y = (float)floor(m_fVirtualToRealY * m_pCurrentDrawRect.fTop);
+ 			m_pCurrentDrawFont->EnableClipping(1);
+ 			m_pCurrentDrawFont->SetClippingRect(x, y,
+@@ -2400,7 +2403,7 @@ int CUISystem::SetScissor(const UIRect *pRect)
+ 
+ 	if (m_pCurrentDrawFont)
+ 	{
+-		float x = (float)floor(m_fVirtualToRealX * m_pScissorRect.fLeft);
++		float x = (float)floor(m_fVirtualToRealX * m_pScissorRect.fLeft) + m_fVirtualOffsetX;
+ 		float y = (float)floor(m_fVirtualToRealY * m_pScissorRect.fTop);
+ 
+ 		m_pCurrentDrawFont->EnableClipping(1);
+diff --git a/CryGame/UISystem.h b/CryGame/UISystem.h
+index 4a46256..93b3daf 100644
+--- a/CryGame/UISystem.h
++++ b/CryGame/UISystem.h
+@@ -627,6 +627,8 @@ private:
+ 	float					m_fToolTipAlpha;
+ 
+ 	double				m_fVirtualToRealX;
++	float				m_fVirtualOffsetX = 0;	// Linux port: pixels left of the virtual screen
++	void				UpdateVirtualScale();
+ 	double				m_fVirtualToRealY;
+ 	double				m_fRealToVirtualX;
+ 	double				m_fRealToVirtualY;
+diff --git a/CryGame/XPlayer.cpp b/CryGame/XPlayer.cpp
+index c1b3da0..b12b5f1 100644
+--- a/CryGame/XPlayer.cpp
++++ b/CryGame/XPlayer.cpp
+@@ -464,7 +464,7 @@ bool CPlayer::Init()
+ 	m_pEntity->SetCamera(pEntCamera);
+ 	int rw = m_pGame->GetSystem()->GetIRenderer()->GetWidth();
+ 	int rh = m_pGame->GetSystem()->GetIRenderer()->GetHeight();
+-	float fFOV = DEG2RAD(90.0f); // Initialize with 90 degree fov.
++	float fFOV = DEG2RAD(90.0f)*m_pGame->GetFovScale(); // Initialize with 90 degree fov (Linux port: times cl_fov/90).
+ 	pEntCamera->SetFov(fFOV,rw,rh);
+ 	pEntCamera->GetCamera().Init(rw,rh,fFOV);
+ 	pEntCamera->GetCamera().Update();
+diff --git a/CrySystem/ScriptObjectSystem.cpp b/CrySystem/ScriptObjectSystem.cpp
+index 55d1178..c19ab2e 100644
+--- a/CrySystem/ScriptObjectSystem.cpp
++++ b/CrySystem/ScriptObjectSystem.cpp
+@@ -1756,7 +1756,7 @@ int CScriptObjectSystem::SetScissor(IFunctionHandler *pH)
+   pH->GetParam(3, w);
+   pH->GetParam(4, h);
+ 
+-  m_pSystem->GetIRenderer()->SetScissor(m_pSystem->GetIRenderer()->ScaleCoordX((float)x),
++  m_pSystem->GetIRenderer()->SetScissor(m_pSystem->GetIRenderer()->ScalePosX((float)x),
+                                         m_pSystem->GetIRenderer()->ScaleCoordY((float)y),
+                                         m_pSystem->GetIRenderer()->ScaleCoordX((float)w),
+                                         m_pSystem->GetIRenderer()->ScaleCoordY((float)h));
+diff --git a/RenderDll/Common/Renderer.cpp b/RenderDll/Common/Renderer.cpp
+index a96cf25..7f2f3da 100644
+--- a/RenderDll/Common/Renderer.cpp
++++ b/RenderDll/Common/Renderer.cpp
+@@ -127,6 +127,7 @@ int CRenderer::CV_r_smoothtangents;
+ int CRenderer::CV_r_indexingWithTangents;
+ 
+ int CRenderer::CV_r_measureoverdraw;
++int CRenderer::CV_r_widescreenhud = 1;
+ int CRenderer::CV_r_printmemoryleaks;
+ 
+ int CRenderer::CV_r_checkSunVis;
+@@ -1112,6 +1113,9 @@ CRenderer::CRenderer()
+     "Toggles vertical sync.\n"
+     "Usage: r_VSync [0/1]\n");
+   iConsole->Register("r_MeasureOverdraw", &CV_r_measureoverdraw, 0);
++  iConsole->Register("r_WidescreenHUD", &CV_r_widescreenhud, 1, VF_DUMPTODISK,
++    "Linux port: on screens wider than 4:3, keep the HUD and menus in their 4:3\n"
++    "shape, centred (1, default), or stretch them to the full width (0, original).");
+   iConsole->Register("r_PrintMemoryLeaks", &CV_r_printmemoryleaks, 0);
+ 
+   iConsole->Register("r_ReplaceCubemap",&CV_r_ReplaceCubeMap,1);
+@@ -1302,7 +1306,7 @@ void CRenderer::Draw2dText( float posX,float posY,const char *szText,SDrawTextIn
+     pFont->UseRealPixels(true);
+     pFont->SetSize( vector2f(12*ti.xscale,12*ti.yscale) );
+     pFont->SetSameSize(false);
+-    posX = ScaleCoordX(posX);
++    posX = ScalePosX(posX);
+     posY = ScaleCoordY(posY);
+   }
+   else
+@@ -3180,9 +3184,9 @@ bool CRenderer::EF_DrawEf(IShader *e, float x, float y, float width, float heigh
+   DWORD dcl = col.GetTrue();
+   //dcl = COLCONV(dcl);
+ 
+-  float fx = (float)x / 800.0f * m_width;
++  float fx, fwdt;
++  Map2DSpanX(x, width, fx, fwdt);	// Linux port (r_WidescreenHUD)
+   float fy = (float)y / 600.0f * m_height;
+-  float fwdt = (float)width / 800.0f * m_width;
+   float fhgt = (float)height / 600.0f * m_height;
+ 
+   float s = 1.0f;
+@@ -3237,9 +3241,9 @@ bool CRenderer::EF_DrawEf(SShaderItem si, float x, float y, float width, float h
+   DWORD dcl = col.GetTrue();
+   //dcl = COLCONV(dcl);
+ 
+-  float fx = (float)x / 800.0f * m_width;
++  float fx, fwdt;
++  Map2DSpanX(x, width, fx, fwdt);	// Linux port (r_WidescreenHUD)
+   float fy = (float)y / 600.0f * m_height;
+-  float fwdt = (float)width / 800.0f * m_width;
+   float fhgt = (float)height / 600.0f * m_height;
+ 
+   float s = 1.0f;
+@@ -3930,9 +3934,9 @@ void CRenderer::RenderToViewport(const CCamera &cam, float x, float y, float wid
+   GetViewport(&pX, &pY, &pWidth, &pHeight);
+   ClearDepthBuffer();
+ 
+-  float fx = x / 800.0f * m_width;
++  float fx, fwdt;
++  Map2DSpanX(x, width, fx, fwdt);	// Linux port (r_WidescreenHUD)
+   float fy = y / 600.0f * m_height;
+-  float fwdt = width / 800.0f * m_width;
+   float fhgt = height / 600.0f * m_height;
+ 
+   SetViewport((int)fx, (int)(m_height-fy-fhgt), (int)fwdt, (int)fhgt);
+diff --git a/RenderDll/Common/Renderer.h b/RenderDll/Common/Renderer.h
+index 2861ec3..0c8d19f 100644
+--- a/RenderDll/Common/Renderer.h
++++ b/RenderDll/Common/Renderer.h
+@@ -303,12 +303,46 @@ public:
+ 
+   virtual void ResetToDefault()=0;
+ 
++	// Linux port (r_WidescreenHUD): on screens wider than 4:3 the 800x600
++	// virtual screen of the HUD and menus is scaled by the height alone and
++	// centred, instead of being stretched to the full width.
++	inline bool Is2DWide() const
++	{
++		return CV_r_widescreenhud && m_height > 0 && m_width * 3 > m_height * 4 + 3;
++	}
++	inline float Scale2DX() const
++	{
++		return Is2DWide() ? float(m_height)/600.0f : float(m_width)/800.0f;
++	}
++	inline float Offset2DX() const
++	{
++		return Is2DWide() ? (float(m_width) - 800.0f*Scale2DX())*0.5f : 0.0f;
++	}
+ 	inline float ScaleCoordX(float value)
+ 	{
+ //		value=(int)((float)(value)*(float)(m_width)/800.0f);	
+-		value*=float(m_width)/800.0f;
++		value*=Scale2DX();
+ 		return (value);
+ 	}
++	inline float ScalePosX(float value)
++	{
++		return Offset2DX() + value*Scale2DX();
++	}
++	// A horizontal span of the virtual screen to pixels: one covering the whole
++	// virtual width is stretched to the full screen, others are centred.
++	inline void Map2DSpanX(float x, float w, float &px, float &pw)
++	{
++		if (!Is2DWide() || (x <= 0.5f && x + w >= 799.5f))
++		{
++			px = x / 800.0f * m_width;
++			pw = w / 800.0f * m_width;
++		}
++		else
++		{
++			px = ScalePosX(x);
++			pw = ScaleCoordX(w);
++		}
++	}
+ 	
+ 	inline float ScaleCoordY(float value)
+ 	{
+@@ -1207,6 +1241,7 @@ public:
+   static int CV_r_Quality_Reflection;
+ 
+   static int CV_r_measureoverdraw;
++  static int CV_r_widescreenhud;
+ 
+ 	static int CV_r_DisplayInfo;
+ 
+diff --git a/RenderDll/XRenderD3D9/D3DRendPipeline.cpp b/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
+index 3c6a2ac..919c1e5 100644
+--- a/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
++++ b/RenderDll/XRenderD3D9/D3DRendPipeline.cpp
+@@ -6929,7 +6929,9 @@ void CD3D9Renderer::EF_FlushShader()
+   if (!(m_RP.m_Flags & RBF_2D) && (m_RP.m_FlagsPerFlush & RBSI_DRAWAS2D))
+   {
+     bDraw2D = true;
++    m_b2DFullWidth = true;	// Linux port: screen effects cover the whole screen
+     Set2DMode(true,800,600);
++    m_b2DFullWidth = false;
+   }
+ 
+   // Draw using HW shader 
+diff --git a/RenderDll/XRenderD3D9/D3DRenderRE.cpp b/RenderDll/XRenderD3D9/D3DRenderRE.cpp
+index a05f9bc..135f61f 100644
+--- a/RenderDll/XRenderD3D9/D3DRenderRE.cpp
++++ b/RenderDll/XRenderD3D9/D3DRenderRE.cpp
+@@ -787,7 +787,7 @@ bool CREFlare::mfCheckVis(CCObject *obj)
+     D3DXMatrixIdentity(&mIdent);
+     Matrix44 projMatr, camMatr;
+     camMatr = rd->m_prevCamera.GetVCMatrixD3D9();
+-    float fov=rd->m_prevCamera.GetFov()*rd->m_prevCamera.GetProjRatio();
++    float fov=rd->m_prevCamera.GetFov()*rd->m_prevCamera.GetVFovRatio();
+     D3DXMatrixPerspectiveFovRH((D3DXMATRIX *)&projMatr, fov, 1.0f/rd->m_prevCamera.GetProjRatio(), rd->m_prevCamera.GetZMin(), rd->m_prevCamera.GetZMax());
+     dv->SetTransform(D3DTS_VIEW, (D3DXMATRIX *)&camMatr); 
+     dv->SetTransform(D3DTS_PROJECTION, (D3DXMATRIX *)&projMatr); 
+diff --git a/RenderDll/XRenderD3D9/DriverD3D9.cpp b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+index feb703f..f96416f 100644
+--- a/RenderDll/XRenderD3D9/DriverD3D9.cpp
++++ b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+@@ -1265,7 +1265,9 @@ void CD3D9Renderer::Update()
+ 
+   if (CV_r_measureoverdraw)
+   {
++    m_b2DFullWidth = true;
+     gRenDev->Set2DMode(true, 800, 600);
++    m_b2DFullWidth = false;
+     int nOffs;
+     struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F *vQuad = (struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F *)GetVBPtr3D(4, nOffs);
+     vQuad[0].xyz.x = 0;
+@@ -2106,7 +2108,41 @@ int CD3D9Renderer::ScreenToTexture()
+   return 0;
+ }
+ 
++// Linux port (r_WidescreenHUD): the 800x600 virtual screen to pixels. An
++// image covering the whole virtual width (backgrounds, fades, overlays) is
++// stretched to the full screen as before; others keep their shape, centred,
++// and one touching the left or right edge (scope masks) is continued to the
++// screen edge with its outermost texture column.
+ void	CD3D9Renderer::Draw2dImage(float xpos,float ypos,float w,float h,int textureid,float s0,float t0,float s1,float t1,float angle,float r,float g,float b,float a,float z)
++{
++  float vx0 = w >= 0 ? xpos : xpos + w;
++  float vx1 = w >= 0 ? xpos + w : xpos;
++  float py = ScaleCoordY(ypos), ph = ScaleCoordY(h);
++  if (!Is2DWide() || (vx0 > 0.5f && vx1 < 799.5f) || angle != 0)
++  {
++    Draw2dImagePixels(ScalePosX(xpos), py, ScaleCoordX(w), ph, textureid, s0,t0,s1,t1, angle, r,g,b,a, z);
++    return;
++  }
++  if (vx0 <= 0.5f && vx1 >= 799.5f)
++  {
++    float k = float(m_width)/800.0f;
++    Draw2dImagePixels(xpos*k, py, w*k, ph, textureid, s0,t0,s1,t1, angle, r,g,b,a, z);
++    return;
++  }
++  Draw2dImagePixels(ScalePosX(xpos), py, ScaleCoordX(w), ph, textureid, s0,t0,s1,t1, angle, r,g,b,a, z);
++  float fOffs = Offset2DX();
++  // texture column at the image's left and right screen edges
++  float sLeft = w >= 0 ? s0 : s1, sRight = w >= 0 ? s1 : s0;
++  if (vx0 <= 0.5f)
++    Draw2dImagePixels(0.0f, py, fOffs + vx0*Scale2DX(), ph, textureid, sLeft,t0,sLeft,t1, 0, r,g,b,a, z);
++  if (vx1 >= 799.5f)
++  {
++    float x = ScalePosX(vx1);
++    Draw2dImagePixels(x, py, float(m_width) - x, ph, textureid, sRight,t0,sRight,t1, 0, r,g,b,a, z);
++  }
++}
++
++void	CD3D9Renderer::Draw2dImagePixels(float xpos,float ypos,float w,float h,int textureid,float s0,float t0,float s1,float t1,float angle,float r,float g,float b,float a,float z)
+ {
+   if (textureid > TX_FIRSTBIND && unsigned(textureid - TX_FIRSTBIND) >= m_TexMan->m_Textures.size())
+   {
+@@ -2143,8 +2179,7 @@ void	CD3D9Renderer::Draw2dImage(float xpos,float ypos,float w,float h,int textur
+ 
+   HRESULT hReturn;
+ 
+-  xpos = (float)ScaleCoordX(xpos); w = (float)ScaleCoordX(w);
+-  ypos = (float)ScaleCoordY(ypos); h = (float)ScaleCoordY(h);
++  // (Linux port: the coordinates are pixels now; Draw2dImage converts them.)
+   float fx = xpos-0.5f;
+   float fy = ypos-0.5f;
+   float fw = w;
+@@ -2708,7 +2743,7 @@ void CD3D9Renderer::TranslateMatrix(const Vec3d &pos)
+ void CD3D9Renderer::SetPerspective(const CCamera &cam)
+ {
+   D3DXMATRIX *m = m_matProj->GetTop();
+-  D3DXMatrixPerspectiveFovRH(m, cam.GetFov()*cam.GetProjRatio(), 1.0f/cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
++  D3DXMatrixPerspectiveFovRH(m, cam.GetFov()*cam.GetVFovRatio(), 1.0f/cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
+   m_pd3dDevice->SetTransform(D3DTS_PROJECTION, m);
+ }
+ 
+@@ -2768,7 +2803,7 @@ void CD3D9Renderer::SetCamera(const CCamera &cam)
+   m = m_matProj->GetTop();
+   m_eCull = (ECull)-1;
+ 
+-  float fov=cam.GetFov()*cam.GetProjRatio();
++  float fov=cam.GetFov()*cam.GetVFovRatio();
+   D3DXMatrixPerspectiveFovRH(m, fov, 1.0f/cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
+ 
+   //IVO: code to check, if off-center projection works
+@@ -3865,7 +3900,14 @@ void CD3D9Renderer::Set2DMode(bool enable, int ortox, int ortoy)
+   {
+     m_matProj->Push();
+     m = m_matProj->GetTop();
+-    D3DXMatrixOrthoOffCenterLH(m, 0.0, (float)ortox, (float)ortoy, 0.0, -1e30f, 1e30f);
++    if (ortox == 800 && ortoy == 600 && Is2DWide() && !m_b2DFullWidth)
++    {
++      // Linux port (r_WidescreenHUD): the 800x600 virtual screen centred
++      float s = Scale2DX(), o = Offset2DX();
++      D3DXMatrixOrthoOffCenterLH(m, -o/s, (float(m_width)-o)/s, (float)ortoy, 0.0, -1e30f, 1e30f);
++    }
++    else
++      D3DXMatrixOrthoOffCenterLH(m, 0.0, (float)ortox, (float)ortoy, 0.0, -1e30f, 1e30f);
+     m_pd3dDevice->SetTransform(D3DTS_PROJECTION, m);
+     EF_PushMatrix();
+     m = m_matView->GetTop();
+diff --git a/RenderDll/XRenderD3D9/DriverD3D9.h b/RenderDll/XRenderD3D9/DriverD3D9.h
+index 09fd398..0f355cb 100644
+--- a/RenderDll/XRenderD3D9/DriverD3D9.h
++++ b/RenderDll/XRenderD3D9/DriverD3D9.h
+@@ -806,6 +806,9 @@ public:
+   virtual void Update(void);  
+   virtual void GetMemoryUsage(ICrySizer* Sizer);
+   virtual void Draw2dImage(float xpos,float ypos,float w,float h,int textureid,float s0=0,float t0=0,float s1=1,float t1=1,float angle=0,float r=1,float g=1,float b=1,float a=1,float z=1);
++  // Linux port: Draw2dImage with pixel coordinates (see r_WidescreenHUD).
++  void Draw2dImagePixels(float xpos,float ypos,float w,float h,int textureid,float s0,float t0,float s1,float t1,float angle,float r,float g,float b,float a,float z);
++  bool m_b2DFullWidth = false; // Set2DMode(800,600) stretched to the full width (internal screen effects)
+ 	//! Draw a image using the current matrix
+ 	virtual void DrawImage(float xpos,float ypos,float w,float h,int texture_id,float s0,float t0,float s1,float t1,float r,float g,float b,float a);
+ 	virtual void SetCullMode(int mode=R_CULL_BACK);

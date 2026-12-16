@@ -364,6 +364,44 @@ soundtrack plays on an SDL audio device of its own.
   and carry on; the message now names the file and line
   (`Assert: ' 0 ' has failed (XArea.cpp:261)`), so a report can be traced.
 
+## Widescreen and field of view (patch 0013)
+
+The 3D view:
+
+* `CryCommon/Cry_Camera.h`: `CCamera::GetVFovRatio()`. Crytek's vertical
+  field of view was `fov * height/width`, so 16:9 showed less than 4:3
+  ("Vert-"). Views wider than 4:3 now keep the 4:3 vertical view and gain
+  width ("Hor+"); 4:3, 5:4 and square views (cube maps) are unchanged. Used by
+  the camera's frustum and by the D3D9 projection (`DriverD3D9.cpp`
+  `SetPerspective`/`SetCamera`, `D3DRenderRE.cpp`).
+* `CryGame`: `cl_fov` (degrees, default 90). The scripts set absolute angles
+  (`Game:SetCameraFov`: 90 degrees, or 90/zoom for scopes, 70 in vehicles);
+  `CXGame::SetPlayerCameraFov` gives the local player's camera those times
+  `cl_fov/90` and re-applies them when `cl_fov` changes (`Game.cpp`,
+  `ScriptObjectGame.cpp`, `XPlayer.cpp`, `GameActionInput.cpp`).
+
+The HUD and menus are laid out on an 800x600 virtual screen, which was
+stretched to the window, so at 16:9 everything was a third too wide. With
+`r_WidescreenHUD` (default 1) wider screens scale it by the height and centre
+it:
+
+* `IRenderer`/`CRenderer`: `ScaleCoordX` (sizes) scales uniformly; the new
+  `ScalePosX` (positions) adds the centring offset; `Map2DSpanX`.
+* `CD3D9Renderer::Draw2dImage`: an image covering the whole virtual width
+  (backgrounds, fades, full-screen overlays) is stretched to the screen as
+  before; one touching only the left or right edge (the halves of the scope
+  mask) is continued to the screen edge with its outermost texture column;
+  the rest keep their shape. The old body is `Draw2dImagePixels`.
+* `Set2DMode(true, 800, 600)` (HUD lines, bars, radar) centres the virtual
+  screen, except for the renderer's own full-screen effects
+  (`m_b2DFullWidth`, `D3DRendPipeline.cpp`, `r_MeasureOverdraw`).
+* Positions: `FFont.cpp` (text), `UIStatic.cpp` (3D views in menus),
+  `ScriptObjectSystem.cpp` (`System:SetScissor`), `Renderer.cpp` (labels,
+  shader rectangles, `RenderToViewport`).
+* `UISystem.cpp`/`.h`: the menu system takes its scale and offset from the
+  renderer (`UpdateVirtualScale`); clipping rectangles get the offset.
+  `IngameDialog.cpp`: text width back to virtual units with the same scale.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

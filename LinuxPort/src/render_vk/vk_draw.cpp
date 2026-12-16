@@ -514,7 +514,7 @@ void CVKRenderer::Draw2dImage(float xpos, float ypos, float w, float h, int text
     return;
 
   DWORD col = PackColor(r, g, b, a);
-  xpos = ScaleCoordX(xpos);
+  xpos = ScalePosX(xpos);
   w = ScaleCoordX(w);
   ypos = ScaleCoordY(ypos);
   h = ScaleCoordY(h);
@@ -596,8 +596,8 @@ void CVKRenderer::Draw2dLine(float x1, float y1, float x2, float y2)
   if (!m_bInFrame)
     return;
   struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F v[2];
-  v[0].xyz = Vec3((float)(int)ScaleCoordX(x1), (float)(int)ScaleCoordY(y1), 0.0f);
-  v[1].xyz = Vec3((float)(int)ScaleCoordX(x2), (float)(int)ScaleCoordY(y2), 0.0f);
+  v[0].xyz = Vec3((float)(int)ScalePosX(x1), (float)(int)ScaleCoordY(y1), 0.0f);
+  v[1].xyz = Vec3((float)(int)ScalePosX(x2), (float)(int)ScaleCoordY(y2), 0.0f);
   v[0].color.dcolor = v[1].color.dcolor = 0xffffffff;
   v[0].st[0] = v[0].st[1] = v[1].st[0] = v[1].st[1] = 0.0f;
   bool tmu = m_bTMUEnabled;
