@@ -1,0 +1,23 @@
+diff --git a/CryPhysics/rigidentity.cpp b/CryPhysics/rigidentity.cpp
+index 6e5ef38..4255d78 100644
+--- a/CryPhysics/rigidentity.cpp
++++ b/CryPhysics/rigidentity.cpp
+@@ -831,7 +831,7 @@ int CRigidEntity::RegisterContactPoint(masktype &contact_mask, int idx, const ve
+ 			CPhysicalEntity *pCollider = m_pColliders[j]; 
+ 			pCollider->RemoveCollider(this); RemoveCollider(pCollider);
+ 		}
+-		m_pColliderContacts[AddCollider(g_CurColliders[idx])] |= getmask(i);
++		{ int icoll=AddCollider(g_CurColliders[idx]); m_pColliderContacts[icoll] |= getmask(i); }
+ 		g_CurColliders[idx]->AddCollider(this);
+ 		contact_mask |= getmask(i);
+ 	} else if (bUseSimpleSolver || 
+@@ -1151,7 +1151,8 @@ int CRigidEntity::RegisterConstraint(const vectorf &pt0,const vectorf &pt1, int
+ 		if (pConstraints) delete[] pConstraints;
+ 		if (pInfos) delete[] pInfos;
+ 	}
+-	m_pColliderConstraints[AddCollider(pBuddy)] |= getmask(i);
++	int icoll = AddCollider(pBuddy); // index first: AddCollider can reallocate the array
++	m_pColliderConstraints[icoll] |= getmask(i);
+ 	pBuddy->AddCollider(this);
+ 	
+ 	m_pConstraints[i].pt[0] = pt0;

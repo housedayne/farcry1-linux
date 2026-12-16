@@ -346,6 +346,18 @@ soundtrack plays on an SDL audio device of its own.
 * `CryGame/UIVideoPanel.cpp`, `.h`: the Bink code paths are no longer
   excluded for `LINUX`; the header includes `fc_bink.h` there.
 
+## Physics constraints and contacts (patch 0011)
+
+* `CryPhysics/rigidentity.cpp`: two lines indexed an array with a call that
+  can reallocate that same array:
+  `m_pColliderConstraints[AddCollider(pBuddy)] |= ...` (and the same with
+  `m_pColliderContacts`). MSVC made the call first; C++17, which GCC follows,
+  reads the array's address first, so the write went to the old, freed or
+  null array. The constraint case crashed every level with a rope-hung lamp
+  (`DynamicLight`, light types 2 and 3) while it loaded, for example Steam;
+  the contact case silently corrupted memory in collisions. The index is now
+  computed first.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among
