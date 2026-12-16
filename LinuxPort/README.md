@@ -104,6 +104,36 @@ renderer on DXVK (`xrenderd3d9.so`), `"Vulkan"` the new Vulkan renderer
 What works at this stage: the menus, the console, mouse and keyboard, 3D
 levels (tested on `mp_cliffside`) and sound. No video yet.
 
+Console commands can be given on the command line, in quotes, as Far Cry
+did on Windows; they run once the game has started. To host a multiplayer
+map directly:
+
+```sh
+./bin64linux/farcry "g_gametype FFA" "start_server mp_cliffside"
+```
+
+Game types are `FFA`, `TDM` and `ASSAULT`; `"connect <address>"` joins a
+server.
+
+A gamepad (anything SDL knows as a game controller: Xbox, PlayStation,
+Switch Pro and most others) works alongside mouse and keyboard. Far Cry on
+PC never had gamepad support, so the pad drives the default keyboard and
+mouse controls:
+
+| Gamepad | Default control |
+|---|---|
+| Left stick | Move (W A S D) |
+| Right stick | Look (mouse) |
+| Right / left trigger | Fire / zoom (mouse buttons) |
+| A / B / X / Y | Jump / crouch / reload / use |
+| LB / RB | Grenade / next weapon |
+| Left / right stick click | Sprint / prone |
+| D-pad up / down / left / right | Fire mode / grenade type / lean left / lean right |
+| Start / Back | Menu / scores |
+
+`FC_PAD_LOOK_SPEED` (default 900) sets the look speed; `FC_PAD=0` turns the
+gamepad off. Menus are used with the mouse.
+
 Console commands typed in the game console need a leading backslash
 (`\g_gametype FFA`, `\start_server mp_cliffside`); without it the line is
 sent as chat. For a full log set `log_FileVerbosity = "3"` in `system.cfg`.
@@ -126,6 +156,11 @@ holds what Microsoft's and NVIDIA's shader compilers produced on Windows, and
 the port reads it with its own assembler. Shaders missing from it are compiled
 with vkd3d. Both kinds are kept in `~/.cache/farcry1-linux/`; the game folder
 is never written to. Deleting that folder is always safe.
+
+Sound runs through SDL2 (PipeWire, PulseAudio or ALSA, whichever the system
+uses). The reverb of indoor areas and caves comes from the game's EAX settings
+for each area, and moving sound sources get a Doppler shift when the game's
+`s_DopplerEnable` is on.
 
 DXVK's own settings (`DXVK_HUD=fps`, `DXVK_LOG_LEVEL`, a `dxvk.conf` next to
 the game) work as usual.
@@ -196,7 +231,7 @@ have no AI characters. Single-player needs the real AI.
 * `src/common/` — test aids shared by the renderers.
 * `src/render_vk/` — the Vulkan renderer (see "Renderer design" below).
 * `src/null_ai/` — the stand-in AI module.
-* `src/crysound/` — the sound library CrySoundSystem links (FMOD 3 API, software mixer on SDL2).
+* `src/crysound/` — the sound library CrySoundSystem links (FMOD 3 API, software mixer on SDL2, with reverb and Doppler).
 * `src/null_sound/` — the silent stand-in sound module (`FARCRY_SILENT_SOUND`).
 * `tests/` — `platform_tests`, `winbase_tests` and `dinput_tests`. They do not use `assert`,
   so they also check in Release builds. Both are clean under

@@ -11,6 +11,9 @@
 
 #include <ctype.h>
 #include <deque>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
 
 const GUID GUID_SysKeyboard = { 0x6F1D2B61, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00 } };
 const GUID GUID_SysMouse    = { 0x6F1D2B60, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00 } };
@@ -117,6 +120,130 @@ int MouseButtonOffset(Uint8 sdlButton)
 	}
 }
 
+//////////////////////////////////////////////////////////////////////////
+// Gamepad. Far Cry on PC never supported one (CryInput's gamepad branches are
+// stubs); here an SDL game controller drives the default keyboard and mouse
+// controls, so it works everywhere the keyboard does (game, vehicles,
+// console) and follows nothing but the default layout:
+//   left stick WASD, right stick mouse look, RT/LT mouse1/mouse2 (fire,
+//   zoom), A space (jump), B left ctrl (crouch), X r (reload), Y f (use),
+//   LB g (grenade), RB wheel up (next weapon), L3 left shift (sprint),
+//   R3 v (prone), d-pad x/h/q/e (fire mode, grenade type, lean), Start
+//   escape (menu), Back tab (scores).
+// FC_PAD_LOOK_SPEED (default 900) is the look speed in mouse counts per
+// second at full deflection; FC_PAD=0 turns the gamepad off.
+//////////////////////////////////////////////////////////////////////////
+SDL_GameController* g_pad = NULL;
+unsigned char g_padKeys[256];       // DIK -> 0x80 while held by the pad
+bool g_padMouse[2];                 // mouse1, mouse2
+float g_padLookSpeed = 900.0f;
+float g_padFrac[2];
+Uint32 g_padLastTicks = 0;
+bool g_padEnabled = true;
+bool g_padInit = false;
+
+void PadOpen()
+{
+	if (!g_padInit)
+	{
+		g_padInit = true;
+		const char* e = getenv("FC_PAD");
+		g_padEnabled = !(e && e[0] == '0');
+		if (const char* sp = getenv("FC_PAD_LOOK_SPEED")) g_padLookSpeed = (float)atof(sp);
+		if (g_padEnabled) SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+	}
+	if (!g_padEnabled || g_pad) return;
+	for (int i = 0; i < SDL_NumJoysticks(); ++i)
+		if (SDL_IsGameController(i) && (g_pad = SDL_GameControllerOpen(i)) != NULL)
+		{
+			fprintf(stderr, "Gamepad: %s\n", SDL_GameControllerName(g_pad));
+			break;
+		}
+}
+
+float PadAxis(SDL_GameControllerAxis a)
+{
+	return SDL_GameControllerGetAxis(g_pad, a) / 32767.0f;
+}
+
+void PadSetKey(unsigned char dik, bool down, Uint32 t)
+{
+	unsigned char v = down ? 0x80 : 0;
+	if (g_padKeys[dik] == v) return;
+	g_padKeys[dik] = v;
+	Push(g_keyEvents, dik, v, t);
+}
+
+void PadSetMouse(int i, bool down, Uint32 t)
+{
+	if (g_padMouse[i] == down) return;
+	g_padMouse[i] = down;
+	Push(g_mouseEvents, i == 0 ? DIMOFS_BUTTON0 : DIMOFS_BUTTON1, down ? 0x80 : 0, t);
+}
+
+void PadUpdate()
+{
+	PadOpen();
+	if (g_pad && !SDL_GameControllerGetAttached(g_pad))
+	{
+		SDL_GameControllerClose(g_pad);
+		g_pad = NULL;
+		Uint32 t = SDL_GetTicks();
+		for (int k = 0; k < 256; ++k) if (g_padKeys[k]) PadSetKey((unsigned char)k, false, t);
+		PadSetMouse(0, false, t);
+		PadSetMouse(1, false, t);
+	}
+	if (!g_pad) return;
+	Uint32 t = SDL_GetTicks();
+	float dt = g_padLastTicks ? (t - g_padLastTicks) / 1000.0f : 0.0f;
+	g_padLastTicks = t;
+	if (dt > 0.1f) dt = 0.1f;
+
+	const float kMove = 0.45f, kDead = 0.15f, kTrigger = 0.3f;
+	float lx = PadAxis(SDL_CONTROLLER_AXIS_LEFTX), ly = PadAxis(SDL_CONTROLLER_AXIS_LEFTY);
+	PadSetKey(DIK_W, ly < -kMove, t);
+	PadSetKey(DIK_S, ly > kMove, t);
+	PadSetKey(DIK_A, lx < -kMove, t);
+	PadSetKey(DIK_D, lx > kMove, t);
+
+	struct { SDL_GameControllerButton b; unsigned char dik; } const map[] = {
+		{SDL_CONTROLLER_BUTTON_A, DIK_SPACE}, {SDL_CONTROLLER_BUTTON_B, DIK_LCONTROL},
+		{SDL_CONTROLLER_BUTTON_X, DIK_R}, {SDL_CONTROLLER_BUTTON_Y, DIK_F},
+		{SDL_CONTROLLER_BUTTON_LEFTSHOULDER, DIK_G},
+		{SDL_CONTROLLER_BUTTON_LEFTSTICK, DIK_LSHIFT}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, DIK_V},
+		{SDL_CONTROLLER_BUTTON_DPAD_UP, DIK_X}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, DIK_H},
+		{SDL_CONTROLLER_BUTTON_DPAD_LEFT, DIK_Q}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, DIK_E},
+		{SDL_CONTROLLER_BUTTON_START, DIK_ESCAPE}, {SDL_CONTROLLER_BUTTON_BACK, DIK_TAB},
+	};
+	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i)
+		PadSetKey(map[i].dik, SDL_GameControllerGetButton(g_pad, map[i].b) != 0, t);
+
+	PadSetMouse(0, PadAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > kTrigger, t);
+	PadSetMouse(1, PadAxis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > kTrigger, t);
+
+	// RB: one wheel notch per press (next weapon).
+	static bool rb = false;
+	bool rbNow = SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0;
+	if (rbNow && !rb) { Push(g_mouseEvents, DIMOFS_Z, (DWORD)120, t); g_mouseAccum[2] += 120; }
+	rb = rbNow;
+
+	// Right stick: mouse look, squared response for fine aiming.
+	float rx = PadAxis(SDL_CONTROLLER_AXIS_RIGHTX), ry = PadAxis(SDL_CONTROLLER_AXIS_RIGHTY);
+	float v[2] = {rx, ry};
+	for (int a = 0; a < 2; ++a)
+	{
+		float m = fabsf(v[a]);
+		if (m < kDead) { g_padFrac[a] = 0; continue; }
+		m = (m - kDead) / (1.0f - kDead);
+		g_padFrac[a] += (v[a] < 0 ? -1.0f : 1.0f) * m * m * g_padLookSpeed * dt;
+		LONG d = (LONG)g_padFrac[a];
+		if (!d) continue;
+		g_padFrac[a] -= (float)d;
+		Push(g_mouseEvents, a == 0 ? DIMOFS_X : DIMOFS_Y, (DWORD)d, t);
+		g_mouseAccum[a] += d;
+	}
+}
+
 void PumpEvents()
 {
 	if (!SDL_WasInit(SDL_INIT_VIDEO))
@@ -160,7 +287,9 @@ void PumpEvents()
 				break;
 			}
 			}
-		}
+		}	// Controller events are not used: the pad is read by polling.
+	SDL_FlushEvents(SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERSENSORUPDATE);
+	PadUpdate();
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -215,6 +344,8 @@ public:
 			for (int dik = 0; state && dik < 256; ++dik)
 				if (g_dikToSdl[dik] && g_dikToSdl[dik] < numKeys && state[g_dikToSdl[dik]])
 					keys[dik] = 0x80;
+			for (int dik = 0; dik < 256; ++dik)
+				keys[dik] |= g_padKeys[dik];
 			g_keyEvents.clear();
 		}
 		else
@@ -225,8 +356,8 @@ public:
 			s->lX = g_mouseAccum[0]; s->lY = g_mouseAccum[1]; s->lZ = g_mouseAccum[2];
 			g_mouseAccum[0] = g_mouseAccum[1] = g_mouseAccum[2] = 0;
 			Uint32 b = SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetMouseState(NULL, NULL) : 0;
-			s->rgbButtons[0] = (b & SDL_BUTTON_LMASK) ? 0x80 : 0;
-			s->rgbButtons[1] = (b & SDL_BUTTON_RMASK) ? 0x80 : 0;
+			s->rgbButtons[0] = ((b & SDL_BUTTON_LMASK) || g_padMouse[0]) ? 0x80 : 0;
+			s->rgbButtons[1] = ((b & SDL_BUTTON_RMASK) || g_padMouse[1]) ? 0x80 : 0;
 			s->rgbButtons[2] = (b & SDL_BUTTON_MMASK) ? 0x80 : 0;
 			s->rgbButtons[3] = (b & SDL_BUTTON_X1MASK) ? 0x80 : 0;
 			s->rgbButtons[4] = (b & SDL_BUTTON_X2MASK) ? 0x80 : 0;

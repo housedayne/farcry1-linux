@@ -14,7 +14,7 @@ the Far Cry source code or any game files. To use it you need:
   the retail game data and keeps it running headless.
 * The game client starts, shows the menus and **renders 3D levels** through
   Crytek's original Direct3D 9 renderer running on DXVK (Direct3D 9 on
-  Vulkan), with keyboard, mouse and sound. Tested so far on the multiplayer map
+  Vulkan), with keyboard, mouse, gamepad and sound. Tested so far on the multiplayer map
   `mp_cliffside`. No cutscene videos yet; single-player needs the AI (see
   Known blockers).
 
@@ -81,6 +81,11 @@ mkdir -p /path/to/FarCry/bin64linux
 cp build/bin/*.so* build/bin/farcry /path/to/FarCry/bin64linux/
 /path/to/FarCry/bin64linux/farcry
 ```
+
+To host a multiplayer map straight away:
+`bin64linux/farcry "g_gametype FFA" "start_server mp_cliffside"`.
+A gamepad works too; see [LinuxPort/README.md](LinuxPort/README.md) for its
+layout.
 
 `build/bin` includes a copy of DXVK's `libdxvk_d3d9.so.0`, which goes into
 the same folder. With `-DFARCRY_GAME_DIR=/path/to/FarCry` the build does this

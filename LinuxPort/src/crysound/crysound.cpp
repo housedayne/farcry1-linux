@@ -11,7 +11,8 @@
 //  pan, frequency, looping and pausing, FMOD 3's 3D model (distance
 //  attenuation with min/max distance and rolloff, panning relative to the
 //  listener), master volume, and CS_DSP_MixBuffers. Hardware features
-//  (EAX reverb, DX8 effects, hardware channels) are accepted and ignored.
+//  (DX8 effects, hardware channels) are accepted and ignored; EAX reverb
+//  presets drive a software reverb, and velocities give a Doppler shift.
 ////////////////////////////////////////////////////////////////////////////
 #include <crysound64.h>
 #include <SDL.h>
@@ -104,6 +105,7 @@ struct Channel
   unsigned loopMode = CS_LOOP_OFF;
   bool is3D = false;
   float p[3] = {0, 0, 0};
+  float vel[3] = {0, 0, 0};
   int priority = 128;
 };
 
@@ -114,6 +116,7 @@ int g_rate = 44100;
 bool g_init = false;
 int g_sfxMaster = 255;
 float g_listener[3] = {0, 0, 0}, g_fwd[3] = {0, 0, 1}, g_up[3] = {0, 1, 0};
+float g_listenerVel[3] = {0, 0, 0};
 float g_rolloff = 1.0f;
 bool g_mono = false;
 float g_panSep = 1.0f;
@@ -491,6 +494,131 @@ bool ReadFile(const char *name, std::vector<unsigned char> &out)
 }
 
 // ---------------------------------------------------------------------------
+// Reverb: the EAX environment the game sets per area (CS_Reverb_SetProperties)
+// drives a Freeverb-style reverb (comb and all-pass filters) with early
+// reflections. Only 3D sounds are sent to it, as EAX applied to 3D voices;
+// music and interface sounds stay dry. Levels are in millibels as in EAX.
+
+struct Comb
+{
+  std::vector<float> buf;
+  size_t i = 0;
+  float store = 0;
+  float Process(float in, float feedback, float damp)
+  {
+    float out = buf[i];
+    store = out * (1 - damp) + store * damp;
+    buf[i] = in + store * feedback;
+    if (++i >= buf.size()) i = 0;
+    return out;
+  }
+};
+
+struct Allpass
+{
+  std::vector<float> buf;
+  size_t i = 0;
+  float Process(float in)
+  {
+    float b = buf[i];
+    float out = b - in;
+    buf[i] = in + b * 0.5f;
+    if (++i >= buf.size()) i = 0;
+    return out;
+  }
+};
+
+struct Reverb
+{
+  static const int kCombs = 8, kAllpasses = 4;
+  Comb comb[2][kCombs];
+  Allpass ap[2][kAllpasses];
+  std::vector<float> pre;          // pre-delay line (mono send)
+  size_t preI = 0;
+  float lpState = 0;               // RoomHF low-pass
+  int rate = 0;
+  float size = -1;
+  // Target and current (smoothed) parameters.
+  float tRoom = 0, room = 0, tRefl = 0, refl = 0, tLate = 0, late = 0;
+  float hfGain = 1, decay = 1.49f, hfRatio = 0.83f;
+  float reflDelay = 0.007f, lateDelay = 0.011f;
+
+  void Build(int r, float envSize)
+  {
+    static const int kCombLen[kCombs] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+    static const int kApLen[kAllpasses] = {556, 441, 341, 225};
+    float scale = (float)r / 44100.0f * std::max(0.4f, std::min(2.0f, envSize / 7.5f));
+    for (int s = 0; s < 2; s++)
+    {
+      for (int k = 0; k < kCombs; k++) { comb[s][k].buf.assign((size_t)std::max(16.0f, (kCombLen[k] + s * 23) * scale), 0.0f); comb[s][k].i = 0; comb[s][k].store = 0; }
+      for (int k = 0; k < kAllpasses; k++) { ap[s][k].buf.assign((size_t)std::max(8.0f, (kApLen[k] + s * 23) * (float)r / 44100.0f), 0.0f); ap[s][k].i = 0; }
+    }
+    pre.assign((size_t)(0.5 * r) + 1, 0.0f);
+    preI = 0;
+    rate = r;
+    size = envSize;
+  }
+
+  static float MilliBel(int mb) { return mb <= -10000 ? 0.0f : powf(10.0f, mb / 2000.0f); }
+
+  void Set(const CS_REVERB_PROPERTIES &p)
+  {
+    tRoom = MilliBel(p.Room);
+    hfGain = MilliBel(p.RoomHF);
+    tRefl = MilliBel(std::min(p.Reflections, 1000));
+    tLate = MilliBel(std::min(p.Reverb, 2000));
+    decay = std::max(0.1f, std::min(20.0f, p.DecayTime));
+    hfRatio = std::max(0.1f, std::min(2.0f, p.DecayHFRatio));
+    reflDelay = std::max(0.0f, std::min(0.3f, p.ReflectionsDelay));
+    lateDelay = std::max(0.0f, std::min(0.1f, p.ReverbDelay));
+    if (fabsf(p.EnvSize - size) > 0.5f && rate) Build(rate, p.EnvSize);
+  }
+
+  // in: mono send, frames; out: interleaved stereo, added to.
+  void Process(const float *in, float *out, int frames)
+  {
+    if (!rate) return;
+    bool silent = tRoom == 0 && room < 1e-4f;
+    if (silent) return;
+    // Feedback per comb for the decay time (-60 dB after 'decay' seconds),
+    // damping from the high-frequency decay ratio.
+    float fb[kCombs];
+    for (int k = 0; k < kCombs; k++)
+      fb[k] = std::min(0.98f, powf(10.0f, -3.0f * comb[0][k].buf.size() / (decay * rate)));
+    float damp = std::max(0.0f, std::min(0.7f, 0.5f * (1.0f - hfRatio) + 0.25f));
+    float lpCoef = 1.0f - hfGain;   // RoomHF: how much of the high band is removed
+    size_t reflTap = (size_t)(reflDelay * rate);
+    size_t lateTap = (size_t)((reflDelay + lateDelay) * rate);
+    size_t n = pre.size();
+    const float kSmooth = 1.0f / 2048.0f;
+    for (int i = 0; i < frames; i++)
+    {
+      room += (tRoom - room) * kSmooth;
+      refl += (tRefl - refl) * kSmooth;
+      late += (tLate - late) * kSmooth;
+      float x = in[i] * room;
+      lpState += (x - lpState) * 0.25f;
+      x = x - lpCoef * (x - lpState);
+      pre[preI] = x;
+      auto tap = [&](size_t d) { return pre[(preI + n - std::min(d, n - 1)) % n]; };
+      // Early reflections: a few taps after the reflections delay.
+      float e = (tap(reflTap) + tap(reflTap * 13 / 10) * 0.8f + tap(reflTap * 17 / 10) * 0.6f + tap(reflTap * 23 / 10) * 0.45f) * 0.35f;
+      float lateIn = tap(lateTap) * 0.015f;
+      preI = (preI + 1) % n;
+      for (int s = 0; s < 2; s++)
+      {
+        float acc = 0;
+        for (int k = 0; k < kCombs; k++) acc += comb[s][k].Process(lateIn, fb[k], damp);
+        for (int k = 0; k < kAllpasses; k++) acc = ap[s][k].Process(acc);
+        out[2 * i + s] += acc * late * 3.0f + (s ? -e : e) * refl;
+      }
+    }
+  }
+};
+
+Reverb g_reverb;
+
+// ---------------------------------------------------------------------------
 // Mixing
 
 // Gains for a channel: FMOD 3's model. Distance attenuation
@@ -535,6 +663,24 @@ void Gains(const Channel &c, float &gl, float &gr)
   gr = std::min(gr, v);
 }
 
+// Doppler: frequency ratio from the velocities along the line between
+// listener and source (both in metres per second; speed of sound 343 m/s).
+// The game passes velocities only when its Doppler setting is on.
+double Doppler(const Channel &c)
+{
+  if (!c.is3D) return 1.0;
+  float d[3] = {c.p[0] - g_listener[0], c.p[1] - g_listener[1], c.p[2] - g_listener[2]};
+  float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+  if (dist < 0.01f) return 1.0;
+  float towards = (g_listenerVel[0] * d[0] + g_listenerVel[1] * d[1] + g_listenerVel[2] * d[2]) / dist;  // listener -> source
+  float away = (c.vel[0] * d[0] + c.vel[1] * d[1] + c.vel[2] * d[2]) / dist;                            // source moving away
+  const float kSound = 343.0f;
+  towards = std::max(-kSound * 0.9f, std::min(kSound * 0.9f, towards));
+  away = std::max(-kSound * 0.9f, std::min(kSound * 0.9f, away));
+  double r = (kSound + towards) / (kSound + away);
+  return std::max(0.5, std::min(2.0, r));
+}
+
 // Pulls up to 'frames' frames of a user stream's ring buffer (interleaved int16).
 size_t RingTake(CS_STREAM *s, int16_t *dst, size_t frames)
 {
@@ -552,7 +698,7 @@ size_t RingTake(CS_STREAM *s, int16_t *dst, size_t frames)
   return frames;
 }
 
-void MixChannel(Channel &c, float *out, int frames)
+void MixChannel(Channel &c, float *out, float *send, int frames)
 {
   if (c.paused) return;
   float gl, gr;
@@ -579,6 +725,7 @@ void MixChannel(Channel &c, float *out, int frames)
     }
     return;
   }
+  step *= Doppler(c);
   CS_SAMPLE *s = c.stream ? &c.stream->sample : c.sample;
   if (!s) { Free(c); return; }
   const PcmData &d = s->data;
@@ -599,6 +746,7 @@ void MixChannel(Channel &c, float *out, int frames)
     float r = ch == 2 ? d.pcm[k * ch + 1] * (1 - t) + d.pcm[k2 * ch + 1] * t : l;
     out[2 * i] += l * gl;
     out[2 * i + 1] += r * gr;
+    if (send) send[i] += (l * gl + r * gr) * 0.5f;
     c.pos += step;
   }
 }
@@ -607,11 +755,12 @@ void AudioCallback(void *, Uint8 *stream, int len)
 {
   Uint64 t0 = SDL_GetPerformanceCounter();
   int frames = len / 4;
-  std::vector<float> mix((size_t)frames * 2, 0.0f);
+  std::vector<float> mix((size_t)frames * 2, 0.0f), send((size_t)frames, 0.0f);
   {
     std::lock_guard<std::recursive_mutex> l(g_lock);
     for (auto &c : g_ch)
-      if (c.used) MixChannel(c, mix.data(), frames);
+      if (c.used) MixChannel(c, mix.data(), c.is3D ? send.data() : NULL, frames);
+    g_reverb.Process(send.data(), mix.data(), frames);
   }
   int16_t *o = (int16_t *)stream;
   for (int i = 0; i < frames * 2; i++)
@@ -693,7 +842,13 @@ EXPORT float F_API CS_GetCPUUsage() { return g_cpu; }
 EXPORT void F_API CS_GetMemoryStats(unsigned int *cur, unsigned int *mx) { if (cur) *cur = 0; if (mx) *mx = 0; }
 EXPORT void F_API CS_SetPanSeperation(float s) { g_panSep = s; }
 EXPORT void F_API CS_Update() {}
-EXPORT signed char F_API CS_Reverb_SetProperties(const CS_REVERB_PROPERTIES *) { return 1; }
+EXPORT signed char F_API CS_Reverb_SetProperties(const CS_REVERB_PROPERTIES *p)
+{
+  if (!p) return 0;
+  std::lock_guard<std::recursive_mutex> l(g_lock);
+  g_reverb.Set(*p);
+  return 1;
+}
 EXPORT int F_API CS_FX_Enable(int, unsigned int) { return -1; }
 EXPORT signed char F_API CS_FX_SetParamEQ(int, float, float, float) { return 0; }
 
@@ -724,6 +879,10 @@ EXPORT signed char F_API CS_Init(int mixrate, int, unsigned int)
     return 0;
   }
   g_rate = have.freq;
+  {
+    std::lock_guard<std::recursive_mutex> l(g_lock);
+    g_reverb.Build(g_rate, 7.5f);
+  }
   g_init = true;
   g_feederRun = true;
   g_feeder = std::thread(Feeder);
@@ -746,10 +905,11 @@ EXPORT void F_API CS_SetSpeakerMode(unsigned int mode) { g_mono = mode == CS_SPE
 EXPORT void F_API CS_SetSFXMasterVolume(int v) { g_sfxMaster = v < 0 ? 0 : v > 255 ? 255 : v; }
 EXPORT void F_API CS_3D_SetRolloffFactor(float f) { g_rolloff = f; }
 
-EXPORT void F_API CS_3D_Listener_SetAttributes(const float *pos, const float *, float fx, float fy, float fz, float tx, float ty, float tz)
+EXPORT void F_API CS_3D_Listener_SetAttributes(const float *pos, const float *vel, float fx, float fy, float fz, float tx, float ty, float tz)
 {
   std::lock_guard<std::recursive_mutex> l(g_lock);
   if (pos) memcpy(g_listener, pos, sizeof(g_listener));
+  if (vel) memcpy(g_listenerVel, vel, sizeof(g_listenerVel));
   g_fwd[0] = fx; g_fwd[1] = fy; g_fwd[2] = fz;
   g_up[0] = tx; g_up[1] = ty; g_up[2] = tz;
 }
@@ -872,6 +1032,7 @@ EXPORT int F_API CS_PlaySoundEx(int channel, CS_SAMPLE *s, CS_DSPUNIT *, signed 
   c.is3D = Is3D(s->mode);
   c.priority = s->defPri;
   memcpy(c.p, g_listener, sizeof(c.p));
+  memset(c.vel, 0, sizeof(c.vel));
   return Handle(i);
 }
 
@@ -898,10 +1059,12 @@ EXPORT unsigned int F_API CS_GetCurrentPosition(int ch)
   return c ? (unsigned)c->pos : 0;
 }
 
-EXPORT signed char F_API CS_3D_SetAttributes(int ch, const float *pos, const float *)
+EXPORT signed char F_API CS_3D_SetAttributes(int ch, const float *pos, const float *vel)
 {
-  if (!pos) return 0;
-  return ForChannels(ch, [pos](Channel &c) { memcpy(c.p, pos, sizeof(c.p)); });
+  return ForChannels(ch, [pos, vel](Channel &c) {
+    if (pos) memcpy(c.p, pos, sizeof(c.p));
+    if (vel) memcpy(c.vel, vel, sizeof(c.vel));
+  });
 }
 
 // Streams ------------------------------------------------------------------
