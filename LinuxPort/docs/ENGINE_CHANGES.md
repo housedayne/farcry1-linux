@@ -402,6 +402,27 @@ it:
   renderer (`UpdateVirtualScale`); clipping rectangles get the offset.
   `IngameDialog.cpp`: text width back to virtual units with the same scale.
 
+## VSync, frame-rate cap, fullscreen (patch 0014)
+
+* `DriverD3D9.cpp` `EnableVSync`: was empty, so `r_VSync` did nothing and
+  every frame was presented at once (windowed and fullscreen). It now sets
+  the present interval (`D3DPRESENT_INTERVAL_ONE` or `_IMMEDIATE`) and resets
+  the device (`Reset3DEnvironment`, as a change of resolution does), between
+  `EndScene` and `BeginScene`. `D3DSystem.cpp` `BuildPresentParamsFromSettings`
+  sets the interval from `r_VSync` at device creation, so starting with
+  `r_VSync 1` needs no reset; fullscreen had it hard-coded to immediate.
+* `CrySystem`: `sys_MaxFPS` (0 = no cap, at least 10 otherwise).
+  `CSystem::LimitFrameRate`, called after the frame is presented in
+  `RenderEnd`, sleeps until shortly before the frame's slot ends and spins
+  the rest, so the pace stays even at high rates.
+* `D3DSystem.cpp`: fullscreen no longer needs `FC_FULLSCREEN=1`;
+  `FC_WINDOWED=1` (or `FC_FULLSCREEN=0`) forces a window instead.
+
+The rest needed nothing: the game clock reads a nanosecond counter
+(`QueryPerformanceCounter` on `CLOCK_MONOTONIC`), no per-frame code uses the
+millisecond clock, and fullscreen already picks the highest refresh rate at
+the chosen resolution.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

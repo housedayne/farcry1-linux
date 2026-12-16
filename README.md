@@ -97,9 +97,9 @@ renderer (menus only for now) and `r_Driver = "NULL"` draws nothing.
 
 `/path/to/FarCry` is your game installation; it needs to be complete
 (including `FCData/Textures.pak` and `Languages/`). The resolution comes
-from the game's `system.cfg` (`r_Width`, `r_Height`). For now the game
-always starts in a window, because a crash in fullscreen can leave the
-desktop black; set `FC_FULLSCREEN=1` to allow fullscreen. A Vulkan 1.3 driver is required (current Mesa or NVIDIA
+from the game's `system.cfg` (`r_Width`, `r_Height`, `r_Fullscreen`); if a
+bad setting leaves the screen unusable, `FC_WINDOWED=1` starts in a window
+whatever `r_Fullscreen` says. A Vulkan 1.3 driver is required (current Mesa or NVIDIA
 drivers). Testing options are listed in
 [LinuxPort/README.md](LinuxPort/README.md#running-the-game-client).
 
@@ -112,6 +112,16 @@ top and bottom as the original did. Settings (console, or `game.cfg`):
 |---|---|---|
 | `cl_fov` | `90` | Field of view in degrees (60-130), as at 4:3; 90 is the original. Scope zoom keeps its ratios. |
 | `r_WidescreenHUD` | `1` | HUD and menus keep their 4:3 shape, centred; `0` stretches them as the original did. |
+
+### High refresh rate
+
+The engine has no frame-rate limit of its own, and in fullscreen it uses
+the highest refresh rate the screen offers at that resolution.
+
+| Setting | Default | |
+|---|---|---|
+| `r_VSync` | `0` | `1` waits for the screen's refresh: no tearing, frame rate at most the refresh rate. Works windowed and fullscreen, and can be switched while playing. (The original ignored it.) |
+| `sys_MaxFPS` | `0` | Caps the frame rate (e.g. `144`); `0` is no cap. Useful without `r_VSync`. |
 
 ## Running the dedicated server
 

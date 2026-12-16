@@ -1,0 +1,155 @@
+diff --git a/CrySystem/System.h b/CrySystem/System.h
+index d256066..a82254c 100644
+--- a/CrySystem/System.h
++++ b/CrySystem/System.h
+@@ -453,6 +453,8 @@ private: // ------------------------------------------------------
+ 	ICVar *m_sys_profile_memory;
+ 	ICVar *m_sys_spec;
+ 	ICVar *m_sys_skiponlowspec;
++	ICVar *m_sys_maxfps = nullptr;	// Linux port: frame-rate cap (0 = none)
++	void LimitFrameRate();
+ 	ICVar *m_sys_firstlaunch;
+ 	ICVar *m_sys_StreamCallbackTimeBudget;
+ 	ICVar *m_sys_StreamCompressionMask;			//!< bitmask, lossy compression, useful for network comunication, should be 0 for load/save
+diff --git a/CrySystem/SystemInit.cpp b/CrySystem/SystemInit.cpp
+index 9224f35..a3f8359 100644
+--- a/CrySystem/SystemInit.cpp
++++ b/CrySystem/SystemInit.cpp
+@@ -1535,6 +1535,10 @@ void CSystem::CreateSystemVars()
+ 	m_sys_skiponlowspec = GetIConsole()->CreateVariable( "sys_skiponlowspec", "0", VF_DUMPTODISK | VF_SAVEGAME,
+ 		"avoids loading of expendable entites.\n" );
+ 
++	m_sys_maxfps = GetIConsole()->CreateVariable( "sys_MaxFPS", "0", VF_DUMPTODISK,
++		"Linux port: caps the frame rate (frames per second, 0 = no cap).\n"
++		"Useful without r_VSync on high refresh rate screens, e.g. 144.\n" );
++
+ 	m_sys_spec=GetIConsole()->CreateVariable("sys_spec","1",VF_DUMPTODISK | VF_SAVEGAME,
+ 		"Tells the system cfg spec.\n" );
+ 
+diff --git a/CrySystem/SystemRender.cpp b/CrySystem/SystemRender.cpp
+index 8ccf651..c524ca4 100644
+--- a/CrySystem/SystemRender.cpp
++++ b/CrySystem/SystemRender.cpp
+@@ -876,6 +876,47 @@ void CSystem::RenderEnd()
+ 	// Flush render data and swap buffers.
+ 	m_pRenderer->Update();
+ 	m_Time.MeasureTime("3RendFlush");
++
++	LimitFrameRate();
++}
++
++#if defined(LINUX)
++#include <chrono>
++#include <thread>
++#endif
++
++//////////////////////////////////////////////////////////////////////////
++// Linux port: sys_MaxFPS. Waits after each presented frame until the frame's
++// time slot is over: sleeps until shortly before, then spins, so the pace is
++// even at high rates. A frame that runs late starts a new schedule rather
++// than letting the next frames hurry to catch up.
++void CSystem::LimitFrameRate()
++{
++#if defined(LINUX)
++	using clock = std::chrono::steady_clock;
++	static clock::time_point s_next;
++	float fps = m_sys_maxfps ? m_sys_maxfps->GetFVal() : 0.0f;
++	if (fps <= 0.0f)
++	{
++		s_next = clock::time_point();
++		return;
++	}
++	if (fps < 10.0f)
++		fps = 10.0f;
++	const clock::duration period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0/fps));
++	clock::time_point now = clock::now();
++	if (s_next == clock::time_point() || now > s_next + period)
++		s_next = now;
++	else
++	{
++		const clock::duration spin = std::chrono::microseconds(1500);
++		if (s_next - now > spin)
++			std::this_thread::sleep_for(s_next - now - spin);
++		while (clock::now() < s_next)
++			;
++	}
++	s_next += period;
++#endif
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+diff --git a/RenderDll/XRenderD3D9/D3DSystem.cpp b/RenderDll/XRenderD3D9/D3DSystem.cpp
+index 1460fcd..3cd5a66 100644
+--- a/RenderDll/XRenderD3D9/D3DSystem.cpp
++++ b/RenderDll/XRenderD3D9/D3DSystem.cpp
+@@ -731,11 +731,12 @@ WIN_HWND CD3D9Renderer::Init(int x,int y,int width,int height,unsigned int cbpp,
+ #if defined(LINUX)
+   // Linux port: DXVK Native presents into an SDL2 window (user32_sdl.cpp).
+   setenv("DXVK_WSI_DRIVER", "SDL2", 0);
+-  // While the port is in development a crash in fullscreen can leave the
+-  // desktop black, so fullscreen needs FC_FULLSCREEN=1 as well.
+-  if (fullscreen && !(getenv("FC_FULLSCREEN") && atoi(getenv("FC_FULLSCREEN")) != 0))
++  // FC_WINDOWED=1 (or the old FC_FULLSCREEN=0) starts in a window whatever
++  // r_Fullscreen says, e.g. after a crash left a bad fullscreen setting.
++  const char *szWin = getenv("FC_WINDOWED"), *szFull = getenv("FC_FULLSCREEN");
++  if (fullscreen && ((szWin && atoi(szWin) != 0) || (szFull && atoi(szFull) == 0)))
+   {
+-    iLog->Log("Direct3D9 driver: r_Fullscreen ignored during development (set FC_FULLSCREEN=1 to allow it)");
++    iLog->Log("Direct3D9 driver: r_Fullscreen ignored (FC_WINDOWED)");
+     fullscreen = false;
+     if (iConsole->GetCVar("r_FullScreen"))
+       iConsole->GetCVar("r_FullScreen")->Set(0);
+@@ -1743,6 +1744,9 @@ void CD3D9Renderer::BuildPresentParamsFromSettings()
+     m_d3dpp.BackBufferFormat = m_D3DSettings.PDeviceCombo()->BackBufferFormat;
+     m_d3dpp.FullScreen_RefreshRateInHz = 0;
+     m_d3dpp.PresentationInterval = m_D3DSettings.PresentInterval();
++#if defined(LINUX)
++    m_d3dpp.PresentationInterval = CV_r_vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
++#endif
+   }
+   else
+   {
+@@ -1751,6 +1755,10 @@ void CD3D9Renderer::BuildPresentParamsFromSettings()
+     m_d3dpp.BackBufferFormat = m_D3DSettings.PDeviceCombo()->BackBufferFormat;
+     m_d3dpp.FullScreen_RefreshRateInHz = m_D3DSettings.Fullscreen_DisplayMode.RefreshRate;
+     m_d3dpp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE; //m_D3DSettings.PresentInterval();
++#if defined(LINUX)
++    // Linux port: r_VSync applies in fullscreen too (see EnableVSync).
++    m_d3dpp.PresentationInterval = CV_r_vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
++#endif
+   }
+   if (CV_r_fsaa)
+   {
+diff --git a/RenderDll/XRenderD3D9/DriverD3D9.cpp b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+index f96416f..96e8c23 100644
+--- a/RenderDll/XRenderD3D9/DriverD3D9.cpp
++++ b/RenderDll/XRenderD3D9/DriverD3D9.cpp
+@@ -3262,8 +3262,28 @@ int CD3D9Renderer::SetPolygonMode(int mode)
+ }
+ 
+ ///////////////////////////////////////////
++// Linux port: r_VSync was never implemented on D3D9 (windowed and fullscreen
++// always presented immediately). The present interval is set at device
++// creation from r_VSync, and a change resets the device, as a change of
++// resolution does.
+ void CD3D9Renderer::EnableVSync(bool enable)
+ {
++  UINT nInterval = enable ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
++  if (!m_pd3dDevice || m_d3dpp.PresentationInterval == nInterval)
++    return;
++  iLog->Log("VSync %s", enable ? "on" : "off");
++  m_d3dpp.PresentationInterval = nInterval;
++  m_pd3dDevice->EndScene();
++  m_bDeviceLost = true;
++  if (FAILED(Reset3DEnvironment()))
++  {
++    iLog->Log("Error: device reset for r_VSync failed");
++    return;
++  }
++  m_bDeviceLost = false;
++  if (m_bFullScreen)
++    SetGamma(CV_r_gamma+m_fDeltaGamma, CV_r_brightness, CV_r_contrast, false);
++  m_pd3dDevice->BeginScene();
+ }
+ 
+ void CD3D9Renderer::DrawQuad(const Vec3d &right, const Vec3d &up, const Vec3d &origin,int nFlipMode/*=0*/)

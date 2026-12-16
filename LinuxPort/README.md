@@ -93,10 +93,8 @@ cp build/bin/*.so* build/bin/farcry /path/to/FarCry/bin64linux/
 ```
 
 It reads the resolution from the game's `system.cfg` (`r_Width`,
-`r_Height`). While the port is in development it always starts in a window:
-a crash in fullscreen can leave the desktop black. To allow fullscreen
-(`r_Fullscreen = "1"`), also set `FC_FULLSCREEN=1`; it then uses the desktop
-resolution. `r_Driver` picks the renderer: by default Crytek's Direct3D 9
+`r_Height`, `r_Fullscreen`). `FC_WINDOWED=1` starts in a window whatever
+`r_Fullscreen` says. `r_Driver` picks the renderer: by default Crytek's Direct3D 9
 renderer on DXVK (`xrenderd3d9.so`), `"Vulkan"` the new Vulkan renderer
 (`xrendervk.so`, menus only for now), `"NULL"` none. The client needs the whole installation, including
 `FCData/Textures.pak` and `Languages/` (fonts and menu text).
@@ -147,7 +145,7 @@ For testing, these environment variables are read by the renderers:
 | `FC_SCREENSHOT_DIR=dir` | Where to save them (default: the game folder). |
 | `FC_QUIT_AFTER_FRAMES=n` | Quit after `n` frames. |
 | `FC_EXEC="600:g_gametype FFA;start_server mp_cliffside"` | Run console commands (no backslash) after that frame. Several groups: `"600:cmd|900:cmd"`. Lines starting with `#` run as Lua. On a fast GPU use a frame of a few hundred, so the game has finished starting. |
-| `FC_FULLSCREEN=1` | Allow fullscreen when `r_Fullscreen` is set. |
+| `FC_WINDOWED=1` | Start in a window even if `r_Fullscreen` is set (the Vulkan renderer still needs `FC_FULLSCREEN=1` for fullscreen). |
 | `FC_VK_VALIDATION=1` | Vulkan renderer: enable the Vulkan validation layer. |
 | `FC_VK_DEVICE=i` | Vulkan renderer: use the `i`th Vulkan device instead of the first discrete GPU. |
 | `FC_VK_TEST_TEXTURE=path` | Vulkan renderer: draw that game texture over the menu. |
