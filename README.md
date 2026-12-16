@@ -21,8 +21,9 @@ the Far Cry source code or any game files. To use it you need:
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
 rates, visual upgrades). For the faithful port the game uses its own D3D9
 renderer through DXVK, so it looks as it did on Windows. A new renderer
-written directly on Vulkan (started in `LinuxPort/src/render_vk`, menus only
-so far) will replace it during modernisation, to carry those upgrades. See [LinuxPort/README.md](LinuxPort/README.md)
+written directly on Vulkan (`LinuxPort/src/render_vk`, in progress: menus and
+textured models so far) will replace it during modernisation, to carry those
+upgrades. See [LinuxPort/README.md](LinuxPort/README.md)
 for module-by-module status and the full roadmap.
 
 ## Contents
@@ -93,7 +94,8 @@ copy itself every time.
 
 The renderer is chosen with `r_Driver` in `system.cfg`: the default is the
 Direct3D 9 renderer on DXVK; `r_Driver = "Vulkan"` selects the new Vulkan
-renderer (menus only for now) and `r_Driver = "NULL"` draws nothing.
+renderer (in progress: menus and textured models, no terrain or lighting yet)
+and `r_Driver = "NULL"` draws nothing.
 
 `/path/to/FarCry` is your game installation; it needs to be complete
 (including `FCData/Textures.pak` and `Languages/`). The resolution comes

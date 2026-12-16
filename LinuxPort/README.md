@@ -292,6 +292,26 @@ module constructor).
   D3D9 renderer's code, including its texture coordinates and colour
   packing.
 
+The 3D world (`vk_world.cpp`) is a native renderer, not a translation of
+Crytek's: it keeps the engine side (materials, shader scripts for sorting,
+culling and render state, meshes, and the render item lists the 3D engine
+fills every frame) and draws those lists with its own shaders.
+
+* Geometry stays in the engine's system-memory copies, which game code reads
+  and writes; the GPU holds mirrors in a few large sub-allocated buffers.
+  Data updated every frame (skinned characters, particles) goes through a
+  per-frame ring instead. Video buffers are created on demand through
+  `mfCheckUpdate`, as the D3D9 pipeline does.
+* `EF_EndEf3D` sorts the lists as D3D9 does and draws each item by its render
+  element type. Materials load through the real shader system (the NULL
+  renderer hands out the default shader for everything); material textures
+  are loaded on first use.
+* Stages: 1 textured models (done); 2 terrain; 3 lighting (lightmaps, sun,
+  dynamic lights, normal maps); 4 characters, vegetation cutouts, water, sky,
+  particles, fog; 5 shadows and post effects; then the upgrades.
+
+`FC_VK_DEBUG=1` prints per-frame counts of render items and draws.
+
 ## Roadmap
 
 The aim is first a faithful port (the game running on Linux as it did on

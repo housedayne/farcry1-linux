@@ -1,0 +1,706 @@
+// Vulkan renderer: the 3D world.
+//
+// The native renderer keeps Crytek's engine side (shader scripts, materials,
+// meshes, the render item lists the 3D engine fills every frame) and replaces
+// the drawing: instead of Crytek's per-effect D3D9 code it walks the render
+// item lists itself and draws them with its own shaders.
+//
+// Stage 1 (this file): geometry mirrored on the GPU, the camera, the walk of
+// the render item lists, and textured meshes (CREOcLeaf) with the material's
+// diffuse texture, blending, alpha test, culling and depth. Lighting, terrain
+// detail, sky, water, particles, shadows and post effects come in later
+// stages.
+#include "vk_renderer.h"
+
+#include <string.h>
+#include <math.h>
+#include <algorithm>
+
+#include "CREOcLeaf.h"
+#include "mesh_vert.h"
+#include "mesh_frag.h"
+
+using vk::Mat4;
+
+// ---------------------------------------------------------------------------
+// Matrices
+
+Mat4 Mat4::PerspectiveFovRH(float fovy, float aspect, float zn, float zf)
+{
+  // D3DXMatrixPerspectiveFovRH
+  Mat4 r;
+  memset(r.m, 0, sizeof(r.m));
+  float ys = 1.0f / tanf(fovy * 0.5f);
+  float xs = ys / aspect;
+  r.m[0] = xs;
+  r.m[5] = ys;
+  r.m[10] = zf / (zn - zf);
+  r.m[11] = -1.0f;
+  r.m[14] = zn * zf / (zn - zf);
+  return r;
+}
+
+static Mat4 FromMatrix44(const Matrix44 &m)
+{
+  Mat4 r;
+  memcpy(r.m, &m, sizeof(r.m));
+  return r;
+}
+
+void CVKRenderer::SetCamera(const CCamera &cam)
+{
+  CNULLRenderer::SetCamera(cam);   // m_cam, read by the engine side
+  Matrix44 v = cam.GetVCMatrixD3D9();
+  m_View3D = FromMatrix44(v);
+  float fov = cam.GetFov() * cam.GetVFovRatio();
+  m_Proj3D = Mat4::PerspectiveFovRH(fov, 1.0f / cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
+  m_ViewProj3D = m_View3D * m_Proj3D;
+}
+
+// ---------------------------------------------------------------------------
+// Shaders and materials
+
+IShader *CVKRenderer::EF_LoadShader(const char *name, EShClass Class, int flags, uint64 nMaskGen)
+{
+  return m_cEF.mfForName(name, Class, flags, NULL, nMaskGen);
+}
+
+SShaderItem CVKRenderer::EF_LoadShaderItem(const char *name, EShClass Class, bool bShare, const char *templName, int flags, SInputShaderResources *Res, uint64 nMaskGen)
+{
+  return m_cEF.mfShaderItemForName(name, Class, bShare, templName, flags, Res, nMaskGen);
+}
+
+// ---------------------------------------------------------------------------
+// Geometry arena
+
+enum { GEOM_CHUNK_SIZE = 64 * 1024 * 1024, GEOM_ALIGN = 256 };
+
+bool CVKRenderer::GeomAlloc(VkDeviceSize size, GeomRange &out)
+{
+  size = (size + GEOM_ALIGN - 1) & ~(VkDeviceSize)(GEOM_ALIGN - 1);
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (int c = 0; c < (int)m_GeomChunks.size(); c++)
+    {
+      auto &fl = m_GeomChunks[c].freeList;
+      for (size_t i = 0; i < fl.size(); i++)
+      {
+        if (fl[i].second < size)
+          continue;
+        out.chunk = c;
+        out.offset = fl[i].first;
+        out.size = size;
+        fl[i].first += size;
+        fl[i].second -= size;
+        if (!fl[i].second)
+          fl.erase(fl.begin() + i);
+        return true;
+      }
+    }
+    if (pass == 1)
+      break;
+    // new chunk (large meshes get one of their own size)
+    GeomChunk ch;
+    VkDeviceSize csize = std::max<VkDeviceSize>(GEOM_CHUNK_SIZE, size);
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+    if (!CreateBuffer(ch.buf, csize, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
+        !CreateBuffer(ch.buf, csize, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+    {
+      iLog->LogError("Vulkan: out of memory for geometry (%llu bytes)", (unsigned long long)csize);
+      return false;
+    }
+    ch.freeList.push_back({0, csize});
+    m_GeomChunks.push_back(std::move(ch));
+  }
+  return false;
+}
+
+void CVKRenderer::GeomFree(const GeomRange &r)
+{
+  if (r.chunk < 0)
+    return;
+  auto &fl = m_GeomChunks[r.chunk].freeList;
+  // insert sorted and merge neighbours
+  auto it = std::lower_bound(fl.begin(), fl.end(), std::make_pair(r.offset, (VkDeviceSize)0));
+  it = fl.insert(it, {r.offset, r.size});
+  size_t i = it - fl.begin();
+  if (i + 1 < fl.size() && fl[i].first + fl[i].second == fl[i + 1].first)
+  {
+    fl[i].second += fl[i + 1].second;
+    fl.erase(fl.begin() + i + 1);
+  }
+  if (i > 0 && fl[i - 1].first + fl[i - 1].second == fl[i].first)
+  {
+    fl[i - 1].second += fl[i].second;
+    fl.erase(fl.begin() + i);
+  }
+}
+
+// A range the GPU may still read: freed once the next submit has completed.
+void CVKRenderer::GeomRetire(const GeomRange &r)
+{
+  if (r.chunk >= 0)
+    m_GeomRetired.push_back({r, m_NextSerial});
+}
+
+void CVKRenderer::GeomReclaim()
+{
+  uint64_t done = CompletedSerial();
+  size_t j = 0;
+  for (size_t i = 0; i < m_GeomRetired.size(); i++)
+  {
+    if (m_GeomRetired[i].serial <= done)
+      GeomFree(m_GeomRetired[i].range);
+    else
+      m_GeomRetired[j++] = m_GeomRetired[i];
+  }
+  m_GeomRetired.resize(j);
+}
+
+void CVKRenderer::GeomMarkDirty(const void *data)
+{
+  if (!data)
+    return;
+  GeomMirror &g = m_Geom[data];
+  g.dirty = true;
+  if (g.lastUpdate == m_nFrame)
+    return;
+  g.updateRun = (g.lastUpdate == m_nFrame - 1) ? g.updateRun + 1 : 1;
+  g.lastUpdate = m_nFrame;
+}
+
+void CVKRenderer::GeomForget(const void *data)
+{
+  auto it = m_Geom.find(data);
+  if (it == m_Geom.end())
+    return;
+  GeomRetire(it->second.range);
+  m_Geom.erase(it);
+}
+
+// The GPU copy of [data, data+bytes): persistent for static data, copied into
+// this frame's ring for data that changes every frame (skinned characters,
+// particles) or is marked dynamic.
+bool CVKRenderer::GeomBind(const void *data, VkDeviceSize bytes, bool bDynamic, VkBuffer &buf, VkDeviceSize &offset)
+{
+  if (!data || !bytes || !m_bInFrame)
+    return false;
+  GeomMirror &g = m_Geom[data];
+  bool perFrame = bDynamic || (g.updateRun >= 2 && g.lastUpdate >= m_nFrame - 1);
+  if (perFrame)
+  {
+    Frame &f = m_Frames[m_FrameIdx];
+    if (g.ringFrame != m_nFrame || g.dirty)
+    {
+      VkDeviceSize off = (f.vbUsed + 15) & ~(VkDeviceSize)15;
+      if (off + bytes > f.vb.size)
+        return false;
+      memcpy((byte *)f.vb.mapped + off, data, (size_t)bytes);
+      f.vbUsed = off + bytes;
+      g.ringFrame = m_nFrame;
+      g.ringOffset = off;
+      g.dirty = false;
+    }
+    buf = f.vb.buf;
+    offset = g.ringOffset;
+    return true;
+  }
+  if (g.dirty || g.range.chunk < 0 || g.range.size < bytes)
+  {
+    GeomRetire(g.range);
+    g.range = GeomRange();
+    if (!GeomAlloc(bytes, g.range))
+      return false;
+    memcpy((byte *)m_GeomChunks[g.range.chunk].buf.mapped + g.range.offset, data, (size_t)bytes);
+    g.dirty = false;
+  }
+  buf = m_GeomChunks[g.range.chunk].buf.buf;
+  offset = g.range.offset;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Engine buffer interface (system copies as in the NULL renderer, plus mirrors)
+
+CVertexBuffer *CVKRenderer::CreateBuffer(int vertexcount, int vertexformat, const char *szSource, bool bDynamic)
+{
+  return CNULLRenderer::CreateBuffer(vertexcount, vertexformat, szSource, bDynamic);
+}
+
+void CVKRenderer::CreateBuffer(int size, int vertexformat, CVertexBuffer *buf, int Type, const char *szSource)
+{
+  GeomForget(buf->m_VS[Type].m_VData);
+  CNULLRenderer::CreateBuffer(size, vertexformat, buf, Type, szSource);
+}
+
+void CVKRenderer::ReleaseBuffer(CVertexBuffer *bufptr)
+{
+  if (bufptr)
+    for (int i = 0; i < VSF_NUM; i++)
+      GeomForget(bufptr->m_VS[i].m_VData);
+  CNULLRenderer::ReleaseBuffer(bufptr);
+}
+
+void CVKRenderer::UpdateBuffer(CVertexBuffer *dest, const void *src, int vertexcount, bool bUnlock, int offs, int Type)
+{
+  CNULLRenderer::UpdateBuffer(dest, src, vertexcount, bUnlock, offs, Type);
+  if (dest)
+    GeomMarkDirty(dest->m_VS[Type].m_VData);
+}
+
+void CVKRenderer::CreateIndexBuffer(SVertexStream *dest, const void *src, int indexcount)
+{
+  GeomForget(dest->m_VData);
+  CNULLRenderer::CreateIndexBuffer(dest, src, indexcount);
+  GeomMarkDirty(dest->m_VData);
+}
+
+void CVKRenderer::UpdateIndexBuffer(SVertexStream *dest, const void *src, int indexcount, bool bUnLock)
+{
+  const void *old = dest->m_VData;
+  CNULLRenderer::UpdateIndexBuffer(dest, src, indexcount, bUnLock);
+  if (old != dest->m_VData)
+    GeomForget(old);
+  GeomMarkDirty(dest->m_VData);
+}
+
+void CVKRenderer::ReleaseIndexBuffer(SVertexStream *dest)
+{
+  GeomForget(dest->m_VData);
+  CNULLRenderer::ReleaseIndexBuffer(dest);
+}
+
+// ---------------------------------------------------------------------------
+// Mesh pipelines
+
+struct MeshPush
+{
+  float mvp[16];
+  float params[4];
+  float color[4];
+};
+
+bool CVKRenderer::CreateMeshPipelineLayout()
+{
+  VkPushConstantRange pr{};
+  pr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+  pr.size = sizeof(MeshPush);
+  VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pi.setLayoutCount = 1;
+  pi.pSetLayouts = &m_SetLayout;
+  pi.pushConstantRangeCount = 1;
+  pi.pPushConstantRanges = &pr;
+  if (vkCreatePipelineLayout(m_Device, &pi, nullptr, &m_MeshLayout) != VK_SUCCESS)
+    return false;
+
+  VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  si.codeSize = sizeof(mesh_vert_spv);
+  si.pCode = mesh_vert_spv;
+  if (vkCreateShaderModule(m_Device, &si, nullptr, &m_MeshVS) != VK_SUCCESS)
+    return false;
+  si.codeSize = sizeof(mesh_frag_spv);
+  si.pCode = mesh_frag_spv;
+  if (vkCreateShaderModule(m_Device, &si, nullptr, &m_MeshFS) != VK_SUCCESS)
+    return false;
+
+  // default attributes: white colour (B8G8R8A8), uv (0,0)
+  if (!CreateBuffer(m_DefaultAttribs, 64, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+    return false;
+  memset(m_DefaultAttribs.mapped, 0, 64);
+  memset(m_DefaultAttribs.mapped, 0xff, 4);
+  return true;
+}
+
+// One pipeline per vertex format and blend/colour-mask state; depth, culling
+// and topology (within the triangle class) are dynamic.
+VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask)
+{
+  if (!m_MeshLayout && !CreateMeshPipelineLayout())
+    return VK_NULL_HANDLE;
+  uint32_t key = (uint32_t)vf | ((uint32_t)blendBits << 8) | ((uint32_t)colorMask << 24);
+  auto it = m_MeshPipelines.find(key);
+  if (it != m_MeshPipelines.end())
+    return it->second;
+
+  VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                               {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+  stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+  stages[0].module = m_MeshVS;
+  stages[0].pName = "main";
+  stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  stages[1].module = m_MeshFS;
+  stages[1].pName = "main";
+
+  // binding 0: the mesh's vertices; binding 1: defaults (stride 0)
+  VkVertexInputBindingDescription binds[2] = {
+    {0, (uint32_t)m_VertexSize[vf], VK_VERTEX_INPUT_RATE_VERTEX},
+    {1, 0, VK_VERTEX_INPUT_RATE_VERTEX},
+  };
+  const SBufInfoTable &bi = gBufInfoTable[vf];
+  VkVertexInputAttributeDescription attrs[3] = {
+    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+    {1, 1, VK_FORMAT_B8G8R8A8_UNORM, 0},
+    {2, 1, VK_FORMAT_R32G32_SFLOAT, 4},
+  };
+  if (bi.OffsColor)
+  {
+    attrs[1].binding = 0;
+    attrs[1].offset = bi.OffsColor;
+  }
+  if (bi.OffsTC)
+  {
+    attrs[2].binding = 0;
+    attrs[2].offset = bi.OffsTC;
+  }
+  VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  vi.vertexBindingDescriptionCount = 2;
+  vi.pVertexBindingDescriptions = binds;
+  vi.vertexAttributeDescriptionCount = 3;
+  vi.pVertexAttributeDescriptions = attrs;
+
+  VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+  VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  vp.viewportCount = 1;
+  vp.scissorCount = 1;
+
+  VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  rs.polygonMode = VK_POLYGON_MODE_FILL;
+  rs.lineWidth = 1.0f;
+
+  VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+  VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+
+  VkPipelineColorBlendAttachmentState ba{};
+  ba.colorWriteMask = (VkColorComponentFlags)colorMask;
+  if (blendBits)
+  {
+    // same factor mapping as the 2D pipelines
+    extern VkBlendFactor VKSrcBlend(int v);
+    extern VkBlendFactor VKDstBlend(int v);
+    int src = blendBits & GS_BLSRC_MASK, dst = blendBits & GS_BLDST_MASK;
+    ba.blendEnable = VK_TRUE;
+    ba.srcColorBlendFactor = src ? VKSrcBlend(src) : VK_BLEND_FACTOR_ONE;
+    ba.dstColorBlendFactor = dst ? VKDstBlend(dst) : VK_BLEND_FACTOR_ZERO;
+    ba.colorBlendOp = VK_BLEND_OP_ADD;
+    ba.srcAlphaBlendFactor = ba.srcColorBlendFactor;
+    ba.dstAlphaBlendFactor = ba.dstColorBlendFactor;
+    if (ba.srcAlphaBlendFactor == VK_BLEND_FACTOR_DST_COLOR) ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_DST_ALPHA;
+    if (ba.srcAlphaBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR) ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    if (ba.dstAlphaBlendFactor == VK_BLEND_FACTOR_SRC_COLOR) ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    if (ba.dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR) ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    if (ba.srcAlphaBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE) ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    ba.alphaBlendOp = VK_BLEND_OP_ADD;
+  }
+  VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  cb.attachmentCount = 1;
+  cb.pAttachments = &ba;
+
+  VkDynamicState dyn[] = {
+    VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE,
+    VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
+    VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
+  };
+  VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dy.dynamicStateCount = sizeof(dyn) / sizeof(dyn[0]);
+  dy.pDynamicStates = dyn;
+
+  VkPipelineRenderingCreateInfo rci{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+  rci.colorAttachmentCount = 1;
+  rci.pColorAttachmentFormats = &m_SwapFormat;
+  rci.depthAttachmentFormat = m_DepthFormat;
+
+  VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  gi.pNext = &rci;
+  gi.stageCount = 2;
+  gi.pStages = stages;
+  gi.pVertexInputState = &vi;
+  gi.pInputAssemblyState = &ia;
+  gi.pViewportState = &vp;
+  gi.pRasterizationState = &rs;
+  gi.pMultisampleState = &ms;
+  gi.pDepthStencilState = &ds;
+  gi.pColorBlendState = &cb;
+  gi.pDynamicState = &dy;
+  gi.layout = m_MeshLayout;
+
+  VkPipeline p = VK_NULL_HANDLE;
+  if (vkCreateGraphicsPipelines(m_Device, VK_NULL_HANDLE, 1, &gi, nullptr, &p) != VK_SUCCESS)
+    iLog->LogError("Vulkan: mesh pipeline creation failed (format %d, state 0x%x)", vf, key);
+  m_MeshPipelines[key] = p;
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// The render item lists
+
+// The first pass of the shader's first hardware technique (or its general
+// passes): render state and fallback texture.
+static SShaderPass *FirstPass(SShader *sh)
+{
+  if (!sh)
+    return nullptr;
+  if (sh->m_HWTechniques.Num() && sh->m_HWTechniques[0] && sh->m_HWTechniques[0]->m_Passes.Num())
+    return &sh->m_HWTechniques[0]->m_Passes[0];
+  if (sh->m_Passes.Num())
+    return &sh->m_Passes[0];
+  return nullptr;
+}
+
+static STexPicVK *UsableTexture(STexPic *tp)
+{
+  STexPicVK *t = (STexPicVK *)tp;
+  return (t && t->m_bHasImage) ? t : nullptr;
+}
+
+static int g_LeafExit[16], g_TypeCount[64];
+#define LEAF_EXIT(n) do { g_LeafExit[n]++; return; } while (0)
+
+// A material texture, loaded on first use: Crytek's shader passes load the
+// material textures they refer to, and this renderer does not run those.
+// The renderer keeps its own reference (by path and name) rather than
+// writing into the material, whose texture slots are copied between
+// materials without references of their own.
+STexPicVK *CVKRenderer::ResTexture(SRenderShaderResources *pRes, int slot, SShader *pShader)
+{
+  if (!pRes || !pRes->m_Textures[slot])
+    return nullptr;
+  SEfResTexture *t = pRes->m_Textures[slot];
+  if (STexPicVK *tp = UsableTexture(t->m_TU.m_TexPic))
+    return tp;
+  if (t->m_Name.empty())
+    return nullptr;
+  std::string key = std::string(pRes->m_TexturePath.c_str()) + "|" + t->m_Name.c_str();
+  auto it = m_ResTextures.find(key);
+  if (it == m_ResTextures.end())
+  {
+    STexPic *tp = m_cEF.mfLoadResourceTexture(t->m_Name.c_str(), pRes->m_TexturePath.c_str(), t->m_TU.GetTexFlags(),
+                                              t->m_TU.GetTexFlags2(), eTT_Base, pShader, nullptr);
+    if (tp && tp->IsTextureLoaded() && slot == EFTT_DIFFUSE)
+      tp->m_Flags2 |= FT2_DIFFUSETEXTURE;
+    it = m_ResTextures.emplace(key, tp).first;
+  }
+  return UsableTexture(it->second);
+}
+
+void CVKRenderer::ReleaseResTextures()
+{
+  for (auto &e : m_ResTextures)
+    if (e.second)
+      e.second->Release(false);
+  m_ResTextures.clear();
+  if (m_pWhite3D)
+    m_pWhite3D->Release(false);
+  m_pWhite3D = nullptr;
+}
+
+// The renderer's own white texture (the engine's is a game file).
+STexPicVK *CVKRenderer::White3D()
+{
+  if (!m_pWhite3D)
+  {
+    byte d[4 * 4 * 4];
+    memset(d, 0xff, sizeof(d));
+    m_pWhite3D = (STexPicVK *)m_TexMan->CreateTexture("$VKWhite3D", 4, 4, 1, FT_NOMIPS, 0, d, eTT_Base, -1.0f, -1.0f, 0, NULL, 0, eTF_8888);
+  }
+  return UsableTexture(m_pWhite3D);
+}
+
+void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResources *pRes, CCObject *obj)
+{
+  CLeafBuffer *lb = re->m_pBuffer;
+  CMatInfo *chunk = re->m_pChunk;
+  if (!lb || !chunk)
+    LEAF_EXIT(0);
+  // Video buffers are created and refreshed on demand from the leaf's system
+  // copy, as the D3D9 pipeline does before drawing; it reads the current
+  // shader, object and element from m_RP.
+  m_RP.m_pShader = pShader;
+  m_RP.m_pCurObject = obj ? obj : m_RP.m_VisObjects[0];
+  m_RP.m_pRE = re;
+  if (!re->mfCheckUpdate(pShader->m_VertexFormatId, 0))
+    LEAF_EXIT(10);
+  CLeafBuffer *vlb = lb->GetVertexContainer();
+  CVertexBuffer *vb = vlb ? vlb->m_pVertexBuffer : nullptr;
+  if (!vb) LEAF_EXIT(1);
+  if (!vb->m_VS[VSF_GENERAL].m_VData) LEAF_EXIT(2);
+  if (!lb->m_Indices.m_VData || lb->m_Indices.m_nItems <= 0) LEAF_EXIT(3);
+  int vf = vb->m_vertexformat;
+  if (vf <= 0 || vf >= VERTEX_FORMAT_NUMS || vf == VERTEX_FORMAT_TRP3F_COL4UB_TEX2F || vf == VERTEX_FORMAT_TEX2F ||
+      vf == VERTEX_FORMAT_T3F_B3F_N3F)
+    LEAF_EXIT(4);
+
+  // render state from the shader's first pass
+  SShaderPass *pass = FirstPass(pShader);
+  int st = pass ? (int)pass->m_RenderState : GS_DEPTHWRITE;
+  int blend = st & GS_BLEND_MASK;
+  if ((blend & GS_BLDST_MASK) > GS_BLDST_ONEMINUSDSTALPHA)
+    blend &= GS_BLSRC_MASK;
+  int cmask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  if (st & GS_NOCOLMASK)
+    LEAF_EXIT(5);   // depth/stencil-only passes come later
+  VkPipeline pipe = GetMeshPipeline(vf, blend, cmask);
+  if (!pipe)
+    LEAF_EXIT(6);
+
+  // texture: the material's diffuse map, else the shader's own first texture
+  STexPicVK *tex = ResTexture(pRes, EFTT_DIFFUSE, pShader);
+  if (!tex && pass && pass->m_TUnits.Num())
+    tex = UsableTexture(pass->m_TUnits[0].m_TexPic);
+  if (!tex)
+    tex = White3D();
+  if (!tex)
+    LEAF_EXIT(7);
+
+  VkBuffer vbuf, ibuf;
+  VkDeviceSize voff, ioff;
+  VkDeviceSize vbytes = (VkDeviceSize)vb->m_NumVerts * m_VertexSize[vf];
+  if (!GeomBind(vb->m_VS[VSF_GENERAL].m_VData, vbytes, vb->m_bDynamic, vbuf, voff))
+    LEAF_EXIT(8);
+  if (!GeomBind(lb->m_Indices.m_VData, (VkDeviceSize)lb->m_Indices.m_nItems * sizeof(ushort), false, ibuf, ioff))
+    LEAF_EXIT(9);
+
+  Frame &f = m_Frames[m_FrameIdx];
+  VkCommandBuffer cmd = f.cmd;
+  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+
+  int savedState = m_CurState, savedCull = m_CullMode;
+  m_CurState = st;
+  m_CullMode = (pShader && pShader->m_eCull == eCULL_None) ? R_CULL_DISABLE :
+               (pShader && pShader->m_eCull == eCULL_Front) ? R_CULL_FRONT : R_CULL_BACK;
+  ApplyDynamicState(cmd);
+  m_CurState = savedState;
+  m_CullMode = savedCull;
+
+  VkDescriptorImageInfo ii{GetSampler(tex->m_SamplerFlags), tex->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstBinding = 0;
+  w.descriptorCount = 1;
+  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  w.pImageInfo = &ii;
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 1, &w);
+
+  MeshPush pc;
+  Mat4 mvp = obj ? FromMatrix44(obj->m_Matrix) * m_ViewProj3D : m_ViewProj3D;
+  memcpy(pc.mvp, mvp.m, sizeof(pc.mvp));
+  int at = 0;
+  switch (st & GS_ALPHATEST_MASK)
+  {
+    case GS_ALPHATEST_GREATER0: at = 1; break;
+    case GS_ALPHATEST_LESS128: at = 2; break;
+    case GS_ALPHATEST_GEQUAL128: at = 3; break;
+    case GS_ALPHATEST_GEQUAL64: at = 4; break;
+  }
+  pc.params[0] = (float)at;
+  pc.params[1] = pc.params[2] = pc.params[3] = 0.0f;
+  pc.color[0] = pc.color[1] = pc.color[2] = pc.color[3] = 1.0f;
+  vkCmdPushConstants(cmd, m_MeshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+
+  VkBuffer bufs[2] = {vbuf, m_DefaultAttribs.buf};
+  VkDeviceSize offs[2] = {voff, 0};
+  vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+  vkCmdBindIndexBuffer(cmd, ibuf, ioff, VK_INDEX_TYPE_UINT16);
+
+  const int nIndices = lb->m_Indices.m_nItems;
+  auto drawRange = [&](VkPrimitiveTopology topo, int first, int count) {
+    if (count <= 0 || first < 0 || first + count > nIndices)
+      return;
+    vkCmdSetPrimitiveTopology(cmd, topo);
+    vkCmdDrawIndexed(cmd, (uint32_t)count, 1, (uint32_t)first, 0, 0);
+    m_n3DDrawn++;
+  };
+  switch (lb->m_nPrimetiveType)
+  {
+    case R_PRIMV_TRIANGLES:
+      drawRange(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, chunk->nFirstIndexId, chunk->nNumIndices);
+      break;
+    case R_PRIMV_TRIANGLE_STRIP:
+      drawRange(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, chunk->nFirstIndexId, chunk->nNumIndices);
+      break;
+    case R_PRIMV_TRIANGLE_FAN:
+      drawRange(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, chunk->nFirstIndexId, chunk->nNumIndices);
+      break;
+    case R_PRIMV_MULTI_STRIPS:
+    {
+      list2<CMatInfo> *mats = re->mfGetMatInfoList();
+      if (mats)
+        for (int i = 0; i < mats->Count(); i++)
+          drawRange(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, mats->Get(i)->nFirstIndexId, mats->Get(i)->nNumIndices);
+      break;
+    }
+    case R_PRIMV_MULTI_GROUPS:
+      for (int i = 0; i < (int)chunk->m_dwNumSections; i++)
+      {
+        SPrimitiveGroup *g = &chunk->m_pPrimitiveGroups[i];
+        drawRange(g->type == PT_STRIP ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                  chunk->nFirstIndexId + g->offsIndex, g->numIndices);
+      }
+      break;
+  }
+}
+
+void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
+{
+  int nObject, nFog;
+  SShader *pShader, *pShaderState;
+  SRenderShaderResources *pRes;
+  SRendItem::mfGet(ri->SortVal, &nObject, &pShader, &pShaderState, &nFog, &pRes);
+  CRendElement *re = ri->Item;
+  if (!re || !pShader)
+    return;
+  m_n3DItems++;
+  g_TypeCount[re->mfGetType() & 63]++;
+  CCObject *obj = (nObject > 0 && m_RP.m_VisObjects) ? m_RP.m_VisObjects[nObject] : nullptr;
+  switch (re->mfGetType())
+  {
+    case eDATA_OcLeaf:
+      DrawLeaf((CREOcLeaf *)re, pShader, pRes, obj);
+      break;
+    default:
+      break;   // terrain, sky, water, particles, ...: later stages
+  }
+}
+
+void CVKRenderer::EF_EndEf3D(int nFlags)
+{
+  m_RP.m_RealTime = iTimer->GetCurrTime();
+  const int rl = SRendItem::m_RecurseLevel;
+  // Only the main view for now: recursion levels above 1 render into
+  // textures (reflections, sprites), which come with the stages that use them.
+  if (rl == 1 && m_bInFrame && m_bRendering)
+  {
+    GeomReclaim();
+    m_n3DItems = m_n3DDrawn = 0;
+    static const int order[] = {EFSLIST_PREPROCESS_ID, EFSLIST_STENCIL_ID, EFSLIST_GENERAL_ID,
+                                EFSLIST_UNSORTED_ID, EFSLIST_DISTSORT_ID, EFSLIST_LAST_ID};
+    for (int list : order)
+    {
+      int nums = SRendItem::m_StartRI[rl - 1][list];
+      int nume = SRendItem::m_RendItems[list].Num();
+      if (nume - nums < 1)
+        continue;
+      if (list == EFSLIST_PREPROCESS_ID || list == EFSLIST_GENERAL_ID || list == EFSLIST_LAST_ID)
+        SRendItem::mfSort(&SRendItem::m_RendItems[list][nums], nume - nums);
+      else if (list == EFSLIST_DISTSORT_ID)
+        SRendItem::mfSortByDist(&SRendItem::m_RendItems[list][nums], nume - nums);
+      for (int i = nums; i < nume; i++)
+        DrawRenderItem(&SRendItem::m_RendItems[list][i]);
+    }
+  }
+  static const bool s_bDebug = getenv("FC_VK_DEBUG") != nullptr;
+  if (s_bDebug && rl == 1 && (m_nFrame % 50) == 0)
+  {
+    fprintf(stderr, "VK3D frame %d: items %d drawn %d inframe %d rendering %d geom %zu chunks %zu\n", m_nFrame, m_n3DItems, m_n3DDrawn,
+            (int)m_bInFrame, (int)m_bRendering, m_Geom.size(), m_GeomChunks.size());
+    fprintf(stderr, "  exits:"); for (int i = 0; i < 11; i++) fprintf(stderr, " %d", g_LeafExit[i]); fprintf(stderr, "\n  types:");
+    for (int i = 0; i < 64; i++) if (g_TypeCount[i]) fprintf(stderr, " %d:%d", i, g_TypeCount[i]);
+    fprintf(stderr, "\n");
+  }
+  EF_RemovePolysFromScene();
+  SRendItem::m_RecurseLevel--;
+}
+

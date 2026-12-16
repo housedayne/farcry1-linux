@@ -46,6 +46,7 @@ struct Mat4
   static Mat4 Identity();
   static Mat4 OrthoOffCenterLH(float l, float r, float b, float t, float zn, float zf);
   static Mat4 OrthoOffCenterRH(float l, float r, float b, float t, float zn, float zf);
+  static Mat4 PerspectiveFovRH(float fovy, float aspect, float zn, float zf);
   Mat4 operator*(const Mat4 &o) const;
 };
 
@@ -142,6 +143,23 @@ public:
 
   SDL_Window *GetWindow() { return m_Window; }
 
+  // --- 3D world (vk_world.cpp) ---
+  // Geometry stays in the engine's system-memory copies (as in the NULL
+  // renderer), which game code reads and writes; the GPU holds mirrors.
+  virtual CVertexBuffer *CreateBuffer(int vertexcount, int vertexformat, const char *szSource, bool bDynamic = false);
+  virtual void CreateBuffer(int size, int vertexformat, CVertexBuffer *buf, int Type, const char *szSource);
+  virtual void ReleaseBuffer(CVertexBuffer *bufptr);
+  virtual void UpdateBuffer(CVertexBuffer *dest, const void *src, int vertexcount, bool bUnlock, int offs = 0, int Type = 0);
+  virtual void CreateIndexBuffer(SVertexStream *dest, const void *src, int indexcount);
+  virtual void UpdateIndexBuffer(SVertexStream *dest, const void *src, int indexcount, bool bUnLock = true);
+  virtual void ReleaseIndexBuffer(SVertexStream *dest);
+  virtual void SetCamera(const CCamera &cam);
+  virtual void EF_EndEf3D(int nFlags);
+  // The NULL renderer (built with NULL_RENDERER) hands out the default shader
+  // for everything; a real renderer needs the materials and shader scripts.
+  virtual IShader *EF_LoadShader(const char *name, EShClass Class, int flags = 0, uint64 nMaskGen = 0);
+  virtual SShaderItem EF_LoadShaderItem(const char *name, EShClass Class, bool bShare, const char *templName, int flags = 0, SInputShaderResources *Res = NULL, uint64 nMaskGen = 0);
+
 private:
   struct Frame
   {
@@ -219,7 +237,7 @@ private:
 
   // frames
   enum { FRAMES = 2 };
-  enum { VB_SIZE = 8 * 1024 * 1024 };
+  enum { VB_SIZE = 32 * 1024 * 1024 };
   Frame m_Frames[FRAMES];
   int m_FrameIdx = 0;
   uint32_t m_ImageIdx = 0;
@@ -253,6 +271,48 @@ private:
   bool m_bFontMode = false;
   int m_FontFilter = 0;
   std::vector<struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F> m_DynVB;
+
+  // --- 3D world (vk_world.cpp) ---
+  // Geometry arena: a few large host-visible buffers, sub-allocated, so the
+  // thousands of meshes in a level do not each need a device allocation.
+  struct GeomRange { int chunk = -1; VkDeviceSize offset = 0, size = 0; };
+  struct GeomChunk { vk::Buffer buf; std::vector<std::pair<VkDeviceSize, VkDeviceSize>> freeList; };
+  struct GeomMirror
+  {
+    GeomRange range;           // persistent copy (static data)
+    int lastUpdate = -100;     // frame of the last update
+    int updateRun = 0;         // updates in consecutive frames
+    bool dirty = true;
+    int ringFrame = -1;        // per-frame copy (data that changes every frame)
+    VkDeviceSize ringOffset = 0;
+  };
+  struct RetiredRange { GeomRange range; uint64_t serial; };
+  bool GeomAlloc(VkDeviceSize size, GeomRange &out);
+  void GeomFree(const GeomRange &r);
+  void GeomRetire(const GeomRange &r);
+  void GeomReclaim();
+  void GeomMarkDirty(const void *data);
+  void GeomForget(const void *data);
+  bool GeomBind(const void *data, VkDeviceSize bytes, bool bDynamic, VkBuffer &buf, VkDeviceSize &offset);
+  bool CreateMeshPipelineLayout();
+  VkPipeline GetMeshPipeline(int vertexFormat, int blendBits, int colorMask);
+  void DrawRenderItem(struct SRendItemPre *ri);
+  void DrawLeaf(class CREOcLeaf *re, struct SShader *pShader, struct SRenderShaderResources *pRes, class CCObject *obj);
+
+  std::vector<GeomChunk> m_GeomChunks;
+  std::unordered_map<const void *, GeomMirror> m_Geom;
+  std::vector<RetiredRange> m_GeomRetired;
+  VkPipelineLayout m_MeshLayout = VK_NULL_HANDLE;
+  VkShaderModule m_MeshVS = VK_NULL_HANDLE, m_MeshFS = VK_NULL_HANDLE;
+  std::unordered_map<uint32_t, VkPipeline> m_MeshPipelines;
+  STexPicVK *White3D();
+  STexPicVK *ResTexture(SRenderShaderResources *pRes, int slot, SShader *pShader);
+  void ReleaseResTextures();
+  std::unordered_map<std::string, STexPic *> m_ResTextures;
+  STexPicVK *m_pWhite3D = nullptr;
+  vk::Buffer m_DefaultAttribs;   // white colour, uv 0: attributes a vertex format lacks
+  vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D;
+  int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)
   std::vector<int> m_ShotFrames;

@@ -594,6 +594,8 @@ void CVKRenderer::ShutDown(bool bReInit)
   if (bReInit)
     return;
 
+  ReleaseResTextures();
+
   // Engine-side teardown releases textures (they queue their images).
   // Some textures outlive the engine's teardown (FT_NOREMOVE defaults, the
   // font caches CryFont owns), and FreeResources deletes the texture manager

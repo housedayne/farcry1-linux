@@ -100,7 +100,7 @@ bool CVKRenderer::CreatePipelineLayout()
   return true;
 }
 
-static VkBlendFactor SrcBlend(int v)
+VkBlendFactor VKSrcBlend(int v)
 {
   switch (v)
   {
@@ -117,7 +117,7 @@ static VkBlendFactor SrcBlend(int v)
   return VK_BLEND_FACTOR_ONE;
 }
 
-static VkBlendFactor DstBlend(int v)
+VkBlendFactor VKDstBlend(int v)
 {
   switch (v)
   {
@@ -185,8 +185,8 @@ VkPipeline CVKRenderer::GetPipeline(int blendBits, int colorMask, bool lines)
   {
     ba.blendEnable = VK_TRUE;
     int src = blendBits & GS_BLSRC_MASK, dst = blendBits & GS_BLDST_MASK;
-    ba.srcColorBlendFactor = src ? SrcBlend(src) : VK_BLEND_FACTOR_ONE;
-    ba.dstColorBlendFactor = dst ? DstBlend(dst) : VK_BLEND_FACTOR_ZERO;
+    ba.srcColorBlendFactor = src ? VKSrcBlend(src) : VK_BLEND_FACTOR_ONE;
+    ba.dstColorBlendFactor = dst ? VKDstBlend(dst) : VK_BLEND_FACTOR_ZERO;
     ba.colorBlendOp = VK_BLEND_OP_ADD;
     ba.srcAlphaBlendFactor = ba.srcColorBlendFactor;
     ba.dstAlphaBlendFactor = ba.dstColorBlendFactor;

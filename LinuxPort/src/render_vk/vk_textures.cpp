@@ -297,7 +297,10 @@ STexPic *CVKTexMan::CreateTexture(const char *name, int wdt, int hgt, int depth,
   ti->m_nMips = totalLevels;
   ti->m_SamplerFlags = (ti->m_Flags & FT_CLAMP ? VKS_CLAMP : 0) | (totalLevels > 1 ? 0 : VKS_NOMIPS);
   ti->m_Size = (int)offs;
-  ti->m_bBusy = false;
+  // In use, as the D3D9 texture manager leaves it: a texture that is not busy
+  // counts as a free slot, which TextureInfoForName reuses for the next load
+  // (with a fresh reference count), pulling it from under its owners.
+  ti->m_bBusy = true;
 
   if (ti->m_eTT != eTT_Cubemap || !ti->m_CubeSide)
   {

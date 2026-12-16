@@ -1,0 +1,37 @@
+diff --git a/CryCommon/Stream.h b/CryCommon/Stream.h
+index 4cb3cd4..061aa7e 100644
+--- a/CryCommon/Stream.h
++++ b/CryCommon/Stream.h
+@@ -494,7 +494,10 @@ inline bool CStream::SetBits(BYTE *pBits, size_t nPos, size_t nSize)
+ 	pStart++;
+ 	while(pStart <= pEnd)
+ 	{
+-		BYTE next = *pSrc++;
++		// Linux port: the last step read one byte past the source; its bits
++		// are masked off below, so read 0 there instead.
++		BYTE next = (size_t)(pSrc - pBits) < ((nSize + 7) >> 3) ? *pSrc : 0;
++		pSrc++;
+ 		*pStart++ = (cCurrent << nDownShift) | (next >> nUpShift);
+ 		cCurrent = next;
+ 	}
+diff --git a/CryCommon/list2.h b/CryCommon/list2.h
+index c8a0970..a484286 100644
+--- a/CryCommon/list2.h
++++ b/CryCommon/list2.h
+@@ -142,14 +142,14 @@ public:
+   inline void Delete(const int nElemId, const int nElemCount = 1)
+   {
+     assert( nElemId >= 0 && nElemId+nElemCount <= m_nCount );
+-    memcpy(&(m_pElements[nElemId]), &(m_pElements[nElemId+nElemCount]), sizeof(T)*(m_nCount-nElemId-nElemCount));
++    memmove(&(m_pElements[nElemId]), &(m_pElements[nElemId+nElemCount]), sizeof(T)*(m_nCount-nElemId-nElemCount));	// Linux port: the ranges can overlap
+     m_nCount-=nElemCount;
+   }
+ 
+   inline void DeleteFastUnsorted(const int nElemId, const int nElemCount = 1)
+   {
+ 		assert( nElemId >= 0 && nElemId+nElemCount <= m_nCount );
+-		memcpy(&(m_pElements[nElemId]), &(m_pElements[m_nCount-nElemCount]), sizeof(T)*nElemCount);
++		memmove(&(m_pElements[nElemId]), &(m_pElements[m_nCount-nElemCount]), sizeof(T)*nElemCount);	// Linux port: the ranges can overlap
+ 		m_nCount-=nElemCount;
+   }
+ 

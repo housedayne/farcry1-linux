@@ -457,6 +457,24 @@ view distance are unloaded), so they are not allowed.
   horizontal over vertical 2D scale: unchanged when the HUD is stretched,
   1 when it is not.
 
+## Memory fixes (patch 0017)
+
+Found running the engine under AddressSanitizer:
+
+* `CryCommon/Stream.h` `CStream::SetBits`: when the bits straddle a byte
+  boundary the loop read one byte past the source; its bits were masked off
+  afterwards, so it read 0 there instead.
+* `CryCommon/list2.h` `Delete`, `DeleteFastUnsorted`: shifted the elements
+  with `memcpy` over overlapping ranges (undefined behaviour, and with some
+  C libraries a corrupted list); now `memmove`.
+
+## Vulkan renderer access to materials (patch 0018)
+
+* `RenderDll/Common/Shaders/CShader.h`: `CVKRenderer` and `STexPicVK` are
+  friends of `CShader`, so the native Vulkan renderer can load material
+  textures through `mfLoadResourceTexture` (Crytek's shader passes load them;
+  that renderer does not run Crytek's passes).
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

@@ -1,0 +1,13 @@
+diff --git a/RenderDll/Common/Shaders/CShader.h b/RenderDll/Common/Shaders/CShader.h
+index 6cb1466..58571dc 100644
+--- a/RenderDll/Common/Shaders/CShader.h
++++ b/RenderDll/Common/Shaders/CShader.h
+@@ -70,6 +70,8 @@ struct SRegTemplate
+ class CShader
+ {
+ friend struct SShader;
++friend class CVKRenderer;		// Linux port: the Vulkan renderer loads material textures itself
++friend struct STexPicVK;
+ 
+ private:
+ 

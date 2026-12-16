@@ -112,7 +112,7 @@ set(VK_SHADER_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/shaders)
 set(VK_SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/render_vk_shaders)
 file(MAKE_DIRECTORY ${VK_SHADER_OUT})
 set(VK_SHADER_HEADERS)
-foreach(shader ui.vert ui.frag)
+foreach(shader ui.vert ui.frag mesh.vert mesh.frag)
   string(REPLACE "." "_" var ${shader})
   add_custom_command(
     OUTPUT ${VK_SHADER_OUT}/${var}.h
@@ -128,6 +128,7 @@ add_library(XRenderVK MODULE
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_renderer.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_draw.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_textures.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_world.cpp
   ${VK_SHADER_HEADERS})
 set_target_properties(XRenderVK PROPERTIES PREFIX "" OUTPUT_NAME xrendervk SUFFIX ".so"
                       POSITION_INDEPENDENT_CODE ON)
