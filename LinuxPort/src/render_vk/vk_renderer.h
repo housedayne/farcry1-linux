@@ -319,7 +319,7 @@ private:
   std::unordered_map<std::string, STexPic *> m_ResTextures;
   STexPicVK *m_pWhite3D = nullptr;
   vk::Buffer m_DefaultAttribs;   // white colour, uv 0: attributes a vertex format lacks
-  vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D;
+  vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D, m_ViewProjNear;
   std::unordered_set<CCObject *> m_Skinned;   // characters skinned this frame
   int m_SkinnedFrame = -1;
   int m_n3DItems = 0, m_n3DDrawn = 0;

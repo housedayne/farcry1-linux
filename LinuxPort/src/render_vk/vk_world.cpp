@@ -58,6 +58,11 @@ void CVKRenderer::SetCamera(const CCamera &cam)
   float fov = cam.GetFov() * cam.GetVFovRatio();
   m_Proj3D = Mat4::PerspectiveFovRH(fov, 1.0f / cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
   m_ViewProj3D = m_View3D * m_Proj3D;
+  // First-person weapon and hands (FOB_NEAREST): as in the D3D9 pipeline, a
+  // narrower field of view, a 0.01..40 m range and the front tenth of the
+  // depth range, so the world never cuts into them.
+  Mat4 projNear = Mat4::PerspectiveFovRH(fov * 0.6666f, 1.0f / cam.GetProjRatio(), 0.01f, 40.0f);
+  m_ViewProjNear = m_View3D * projNear;
 }
 
 void CVKRenderer::GetModelViewMatrix(float *mat)
@@ -598,6 +603,8 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   // shader, object and element from m_RP.
   m_RP.m_pShader = pShader;
   m_RP.m_pCurObject = obj ? obj : m_RP.m_VisObjects[0];
+  if (obj && (obj->m_ObjFlags & FOB_NEAREST) && ((m_RP.m_PersFlags & RBPF_DONTDRAWNEAREST) || CV_r_nodrawnear))
+    LEAF_EXIT(9);
   m_RP.m_pRE = re;
   SkinObject(re, obj);
   if (!re->mfCheckUpdate(pShader->m_VertexFormatId, 0))
@@ -694,6 +701,18 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   // front faces are counter-clockwise; the flipped viewport keeps D3D's
   // screen orientation, so the same holds here.
   vkCmdSetFrontFace(cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+  const bool bNearest = obj && (obj->m_ObjFlags & FOB_NEAREST);
+  if (bNearest)
+  {
+    VkViewport vp;
+    vp.x = (float)m_VX;
+    vp.y = (float)(m_VY + m_VHeight);
+    vp.width = (float)(m_VWidth > 0 ? m_VWidth : 1);
+    vp.height = -(float)(m_VHeight > 0 ? m_VHeight : 1);
+    vp.minDepth = 0.0f;
+    vp.maxDepth = 0.1f;
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+  }
   m_CurState = savedState;
   m_CullMode = savedCull;
 
@@ -706,7 +725,8 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 1, &w);
 
   MeshPush pc;
-  Mat4 mvp = obj ? FromMatrix44(obj->m_Matrix) * m_ViewProj3D : m_ViewProj3D;
+  const Mat4 &vpm = bNearest ? m_ViewProjNear : m_ViewProj3D;
+  Mat4 mvp = obj ? FromMatrix44(obj->m_Matrix) * vpm : vpm;
   memcpy(pc.mvp, mvp.m, sizeof(pc.mvp));
   int at = 0;
   switch (st & GS_ALPHATEST_MASK)
