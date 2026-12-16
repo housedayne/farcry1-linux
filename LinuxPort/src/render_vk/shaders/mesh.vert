@@ -4,8 +4,10 @@
 
 layout(push_constant) uniform Push {
   mat4 mvp;      // world * view * projection, row-vector convention (v * M), used as-is
-  vec4 params;   // x: alpha test mode (GS_ALPHATEST_*), y: alpha reference, z,w: unused
+  vec4 params;   // x: alpha test mode (GS_ALPHATEST_*), y: unused, z: texgen on, w: unused
   vec4 color;    // constant colour (object / material)
+  vec4 texGenS;  // with params.z = 1: u = dot(texGenS, (pos, 1)) (Crytek's ObjectLinear texgen)
+  vec4 texGenT;  //                    v = dot(texGenT, (pos, 1))
 } pc;
 
 layout(location = 0) in vec3 inPos;
@@ -20,4 +22,6 @@ void main()
   gl_Position = pc.mvp * vec4(inPos, 1.0);
   outColor = inColor * pc.color;
   outUV = inUV;
+  if (pc.params.z > 0.5)
+    outUV = vec2(dot(pc.texGenS, vec4(inPos, 1.0)), dot(pc.texGenT, vec4(inPos, 1.0)));
 }

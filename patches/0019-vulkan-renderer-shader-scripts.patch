@@ -1,0 +1,26 @@
+diff --git a/RenderDll/Common/Shaders/ShaderCore.cpp b/RenderDll/Common/Shaders/ShaderCore.cpp
+index 87eadcd..c6b8265 100644
+--- a/RenderDll/Common/Shaders/ShaderCore.cpp
++++ b/RenderDll/Common/Shaders/ShaderCore.cpp
+@@ -776,7 +776,9 @@ void CShader::mfInit (void)
+     m_AliasNames.Free();
+     fxParserInit();
+ 
+-#if !defined(NULL_RENDERER)
++// Linux port: the native Vulkan renderer is built on the NULL renderer but
++// needs the shader scripts and aliases (material templates such as NoDraw).
++#if !defined(NULL_RENDERER) || defined(XRENDERVK)
+     //FILE *fp = fxopen("Shaders/Aliases.txt", "r");
+     FILE *fp = iSystem->GetIPak()->FOpen("Shaders/Aliases.txt", "r");
+     if (fp)
+@@ -910,8 +912,10 @@ void CShader::mfInit (void)
+     }*/
+ 
+     mfLoadFromFiles(0);
++#ifndef XRENDERVK   // hardware scripts describe D3D/Cg programs
+     if (CRenderer::CV_r_usehwshaders)
+       mfLoadFromFiles(1);
++#endif
+     m_CurEfsNum = 0;
+ #endif //NULL_RENDERER
+     mfSetDefaults();

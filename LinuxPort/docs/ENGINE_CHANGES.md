@@ -475,6 +475,16 @@ Found running the engine under AddressSanitizer:
   textures through `mfLoadResourceTexture` (Crytek's shader passes load them;
   that renderer does not run Crytek's passes).
 
+## Shader scripts in the Vulkan build (patch 0019)
+
+* `RenderDll/Common/Shaders/ShaderCore.cpp`: the native Vulkan renderer is
+  built on the NULL renderer's code (`NULL_RENDERER`), which skips loading
+  `Shaders/Aliases.txt`, `Shaders/CustomAliases.txt` and the shader scripts.
+  Material templates come from those scripts (`NoDraw` marks collision and
+  physics proxies, which must not be drawn), so the Vulkan build
+  (`XRENDERVK`) loads them too. The hardware scripts (D3D/Cg programs) stay
+  off there; the D3D9 build is unchanged.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

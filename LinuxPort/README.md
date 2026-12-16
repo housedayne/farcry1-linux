@@ -306,11 +306,25 @@ fills every frame) and draws those lists with its own shaders.
   element type. Materials load through the real shader system (the NULL
   renderer hands out the default shader for everything); material textures
   are loaded on first use.
-* Stages: 1 textured models (done); 2 terrain; 3 lighting (lightmaps, sun,
-  dynamic lights, normal maps); 4 characters, vegetation cutouts, water, sky,
-  particles, fog; 5 shadows and post effects; then the upgrades.
+* Terrain sectors carry their texture in the render element and generate
+  texture coordinates from the position (the planes are in the element's
+  custom data). The renderer also hands the 3D engine its frame number and its
+  view and projection matrices: the engine's culling, occlusion and
+  "drawn this frame" bookkeeping depend on them (without them every brush, the
+  level's static architecture, was culled).
+* Characters are skinned on the CPU just before drawing, once per object and
+  frame, as in the D3D9 pipeline. Materials marked NoDraw (collision and
+  physics proxies) are skipped; the Vulkan build loads the shader scripts for
+  that (patch 0019), but not the D3D/Cg hardware scripts. Foliage is cut out
+  by the material's alpha reference.
+* Stages: 1 textured models (done); 2 terrain and the level's architecture
+  (done; detail layers on the terrain come with lighting); 3 lighting
+  (lightmaps, sun, dynamic lights, normal maps); 4 water, sky, particles,
+  fog; 5 shadows and post effects; then the upgrades.
 
 `FC_VK_DEBUG=1` prints per-frame counts of render items and draws.
+`FC_VK_SKIP=name,name` skips materials whose shader name starts with one of
+those prefixes (for finding which object draws wrong).
 
 ## Roadmap
 

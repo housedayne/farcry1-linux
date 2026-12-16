@@ -4,6 +4,8 @@ layout(push_constant) uniform Push {
   mat4 mvp;
   vec4 params;
   vec4 color;
+  vec4 texGenS;
+  vec4 texGenT;
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D diffuseTex;
@@ -21,5 +23,6 @@ void main()
   if (at == 2 && !(c.a < 0.5)) discard;
   if (at == 3 && !(c.a >= 0.5)) discard;
   if (at == 4 && !(c.a >= 0.25)) discard;
+  if (at == 5 && !(c.a >= pc.params.y)) discard;   // material alpha reference
   outColor = c;
 }

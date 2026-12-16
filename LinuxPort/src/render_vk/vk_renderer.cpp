@@ -1,5 +1,6 @@
 // Vulkan renderer: window, device, swapchain, frame loop, uploads, capture.
 #include "vk_renderer.h"
+#include "fc_testaids.h"
 
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -46,8 +47,6 @@ CVKRenderer::CVKRenderer()
       if (*p == ',') p++;
     }
   }
-  if (const char *s = getenv("FC_QUIT_AFTER_FRAMES"))
-    m_QuitAfterFrames = atoi(s);
   if (const char *s = getenv("FC_SCREENSHOT_DIR"))
     m_ShotDir = s;
 }
@@ -1199,6 +1198,10 @@ void CVKRenderer::Update()
   m_bInFrame = false;
   m_FrameIdx = (m_FrameIdx + 1) % FRAMES;
   m_nFrame++;
+  // The 3D engine's per-frame bookkeeping ("already drawn this frame",
+  // occlusion history, streaming) keys on these, as in D3D9's EndFrame.
+  m_nFrameID++;
+  m_nFrameUpdateID++;
   m_TexMan->Update();
 
   if (!shotPath.empty())
@@ -1215,38 +1218,9 @@ void CVKRenderer::Update()
     DestroyBuffer(readback);
   }
 
-  // Test aid: FC_EXEC="<frame>:<command>;<command>..." runs console commands
-  // once that frame has been presented, as if typed.
-  if (const char *ex = getenv("FC_EXEC"))
-  {
-    int at = atoi(ex);
-    const char *cmds = strchr(ex, ':');
-    if (cmds && m_nFrame == at)
-    {
-      std::string all(cmds + 1);
-      size_t start = 0;
-      while (start <= all.size())
-      {
-        size_t end = all.find(';', start);
-        if (end == std::string::npos)
-          end = all.size();
-        std::string c = all.substr(start, end - start);
-        if (!c.empty())
-        {
-          fprintf(stderr, "[vk] exec: %s\n", c.c_str());
-          iConsole->ExecuteString(c.c_str());
-        }
-        start = end + 1;
-      }
-    }
-  }
-
-  if (m_QuitAfterFrames && m_nFrame >= m_QuitAfterFrames)
-  {
-    iLog->Log("Vulkan renderer: FC_QUIT_AFTER_FRAMES reached (%d)", m_nFrame);
-    m_QuitAfterFrames = 0;
-    iSystem->Quit();
-  }
+  // Test aids shared with the D3D9 renderer (FC_EXEC, FC_QUIT_AFTER_FRAMES;
+  // see src/common/fc_testaids.h).
+  FcTestAids::AfterPresent(m_nFrame, iSystem, "vk");
 }
 
 void CVKRenderer::ScreenShot(const char *filename)

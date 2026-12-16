@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "CREOcLeaf.h"
+#include <ICryAnimation.h>
 #include "mesh_vert.h"
 #include "mesh_frag.h"
 
@@ -55,6 +56,28 @@ void CVKRenderer::SetCamera(const CCamera &cam)
   float fov = cam.GetFov() * cam.GetVFovRatio();
   m_Proj3D = Mat4::PerspectiveFovRH(fov, 1.0f / cam.GetProjRatio(), cam.GetZMin(), cam.GetZMax());
   m_ViewProj3D = m_View3D * m_Proj3D;
+}
+
+void CVKRenderer::GetModelViewMatrix(float *mat)
+{
+  memcpy(mat, m_View3D.m, sizeof(m_View3D.m));
+}
+
+void CVKRenderer::GetModelViewMatrix(double *mat)
+{
+  for (int i = 0; i < 16; i++)
+    mat[i] = m_View3D.m[i];
+}
+
+void CVKRenderer::GetProjectionMatrix(float *mat)
+{
+  memcpy(mat, m_Proj3D.m, sizeof(m_Proj3D.m));
+}
+
+void CVKRenderer::GetProjectionMatrix(double *mat)
+{
+  for (int i = 0; i < 16; i++)
+    mat[i] = m_Proj3D.m[i];
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +301,8 @@ struct MeshPush
   float mvp[16];
   float params[4];
   float color[4];
+  float texGenS[4];
+  float texGenT[4];
 };
 
 bool CVKRenderer::CreateMeshPipelineLayout()
@@ -510,6 +535,52 @@ STexPicVK *CVKRenderer::White3D()
   return UsableTexture(m_pWhite3D);
 }
 
+// Characters are skinned on the CPU into their leaf's vertex buffer just
+// before drawing, once per object and frame, as in the D3D9 pipeline
+// (D3DRendPipeline.cpp, "Skinning"); without it the buffer is never filled.
+void CVKRenderer::SkinObject(CREOcLeaf *re, CCObject *obj)
+{
+  if (!obj || !obj->m_pCharInstance || CV_r_character_nodeform)
+    return;
+  if (m_SkinnedFrame != m_nFrame)
+  {
+    m_SkinnedFrame = m_nFrame;
+    m_Skinned.clear();
+  }
+  if (!m_Skinned.insert(obj).second)
+    return;
+  int nFlags = 0;
+  int nVertFormat = -1;
+  if (re->m_pBuffer && re->m_pBuffer->m_pMats)
+  {
+    for (int i = 0; i < re->m_pBuffer->m_pMats->Count(); i++)
+    {
+      CMatInfo *mi = re->m_pBuffer->m_pMats->Get(i);
+      if (!mi->pRE || !mi->shaderItem.m_pShader)
+        continue;
+      SShader *pSH = (SShader *)mi->shaderItem.m_pShader->GetTemplate(-1);
+      if (pSH->m_Flags3 & EF3_NODRAW)
+        continue;
+      if (nVertFormat < 0)
+        nVertFormat = pSH->m_VertexFormatId;
+      else
+        nVertFormat = m_RP.m_VFormatsMerge[nVertFormat][pSH->m_VertexFormatId];
+      if (pSH->m_Flags & EF_NEEDTANGENTS)
+        nFlags |= SHPF_TANGENTS;
+      if (mi->shaderItem.m_pShaderResources && mi->shaderItem.m_pShaderResources->m_bNeedNormals)
+        nFlags |= SHPF_NORMALS;
+    }
+  }
+  if (nVertFormat < 0)
+    return;
+  re->mfCheckUpdate(nVertFormat, nFlags | FHF_FORANIM);
+  CLeafBuffer *pLB = re->m_pBuffer->GetVertexContainer();
+  bool bForceUpdate = pLB && pLB->m_UpdateFrame == GetFrameID();
+  if (pLB && pLB->m_pVertexBuffer && pLB->m_pVertexBuffer->m_bFenceSet)
+    bForceUpdate = true;
+  obj->m_pCharInstance->ProcessSkinning(obj->m_Matrix.GetTranslationOLD(), obj->m_Matrix, obj->m_nTemplId, obj->m_nLod, bForceUpdate);
+}
+
 void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResources *pRes, CCObject *obj)
 {
   CLeafBuffer *lb = re->m_pBuffer;
@@ -522,6 +593,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   m_RP.m_pShader = pShader;
   m_RP.m_pCurObject = obj ? obj : m_RP.m_VisObjects[0];
   m_RP.m_pRE = re;
+  SkinObject(re, obj);
   if (!re->mfCheckUpdate(pShader->m_VertexFormatId, 0))
     LEAF_EXIT(10);
   CLeafBuffer *vlb = lb->GetVertexContainer();
@@ -532,7 +604,35 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   int vf = vb->m_vertexformat;
   if (vf <= 0 || vf >= VERTEX_FORMAT_NUMS || vf == VERTEX_FORMAT_TRP3F_COL4UB_TEX2F || vf == VERTEX_FORMAT_TEX2F ||
       vf == VERTEX_FORMAT_T3F_B3F_N3F)
+  {
     LEAF_EXIT(4);
+  }
+
+  if (const char *skip = getenv("FC_VK_SKIP"))   // debugging: comma-separated name prefixes
+  {
+    for (const char *p = skip; *p;)
+    {
+      const char *e = strchr(p, ',');
+      size_t n = e ? (size_t)(e - p) : strlen(p);
+      if (n && !strnicmp(pShader->m_Name.c_str(), p, n))
+        LEAF_EXIT(9);
+      p += n + (e ? 1 : 0);
+    }
+  }
+
+  // Collision proxies and "nodraw" materials: their template carries the flag
+  // (the D3D9 pipeline checks GetTemplate(-1) the same way).
+  if ((pShader->m_Flags3 & EF3_NODRAW) ||
+      (chunk->shaderItem.m_pShader && (((SShader *)chunk->shaderItem.m_pShader->GetTemplate(-1))->m_Flags3 & EF3_NODRAW)))
+    LEAF_EXIT(9);
+
+  // Not drawn yet: water (stage 4) and the terrain's detail material layers
+  // (they need the layer textures and blend rules of their own).
+  {
+    const char *nm = pShader->m_Name.c_str();
+    if (strstr(nm, "water") || strstr(nm, "Water") || !strnicmp(nm, "terrainlayer", 12))
+      LEAF_EXIT(4);
+  }
 
   // render state from the shader's first pass
   SShaderPass *pass = FirstPass(pShader);
@@ -548,7 +648,18 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     LEAF_EXIT(6);
 
   // texture: the material's diffuse map, else the shader's own first texture
-  STexPicVK *tex = ResTexture(pRes, EFTT_DIFFUSE, pShader);
+  // Terrain sectors carry their texture in the element ($FromRE in the
+  // shader scripts) and generate texture coordinates from the position, with
+  // the planes in the element's custom data (Shaders/HWScripts/Techniques/
+  // terrain.csl: S = (0, d2, 0, d0), T = (d2, 0, 0, d1)).
+  STexPicVK *tex = nullptr;
+  const float *texGen = nullptr;
+  if (re->m_CustomTexBind[0] > 0)
+    tex = UsableTexture(m_TexMan->GetByID(re->m_CustomTexBind[0]));
+  if (re->m_CustomData && pShader->m_Name.c_str()[0] && !strnicmp(pShader->m_Name.c_str(), "Terrain", 7))
+    texGen = (const float *)re->m_CustomData;
+  if (!tex)
+    tex = ResTexture(pRes, EFTT_DIFFUSE, pShader);
   if (!tex && pass && pass->m_TUnits.Num())
     tex = UsableTexture(pass->m_TUnits[0].m_TexPic);
   if (!tex)
@@ -573,6 +684,10 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   m_CullMode = (pShader && pShader->m_eCull == eCULL_None) ? R_CULL_DISABLE :
                (pShader && pShader->m_eCull == eCULL_Front) ? R_CULL_FRONT : R_CULL_BACK;
   ApplyDynamicState(cmd);
+  // The D3D9 renderer culls clockwise triangles for "back" (D3DCULL_CW), so
+  // front faces are counter-clockwise; the flipped viewport keeps D3D's
+  // screen orientation, so the same holds here.
+  vkCmdSetFrontFace(cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
   m_CurState = savedState;
   m_CullMode = savedCull;
 
@@ -595,9 +710,26 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     case GS_ALPHATEST_GEQUAL128: at = 3; break;
     case GS_ALPHATEST_GEQUAL64: at = 4; break;
   }
+  pc.params[1] = pc.params[3] = 0.0f;
+  // Foliage and fences cut out by the material's alpha reference (the D3D9
+  // techniques turn it into an alpha test; ours are not parsed).
+  if (!at && pRes && pRes->m_AlphaRef > 0.0f && !blend)
+  {
+    at = 5;
+    pc.params[1] = pRes->m_AlphaRef;
+  }
   pc.params[0] = (float)at;
-  pc.params[1] = pc.params[2] = pc.params[3] = 0.0f;
+  pc.params[2] = texGen ? 1.0f : 0.0f;
   pc.color[0] = pc.color[1] = pc.color[2] = pc.color[3] = 1.0f;
+  memset(pc.texGenS, 0, sizeof(pc.texGenS));
+  memset(pc.texGenT, 0, sizeof(pc.texGenT));
+  if (texGen)
+  {
+    pc.texGenS[1] = texGen[2];
+    pc.texGenS[3] = texGen[0];
+    pc.texGenT[0] = texGen[2];
+    pc.texGenT[3] = texGen[1];
+  }
   vkCmdPushConstants(cmd, m_MeshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
   VkBuffer bufs[2] = {vbuf, m_DefaultAttribs.buf};

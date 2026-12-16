@@ -13,6 +13,7 @@
 
 #include <vulkan/vulkan.h>
 #include <vector>
+#include <unordered_set>
 #include <unordered_map>
 #include <string>
 
@@ -154,6 +155,13 @@ public:
   virtual void UpdateIndexBuffer(SVertexStream *dest, const void *src, int indexcount, bool bUnLock = true);
   virtual void ReleaseIndexBuffer(SVertexStream *dest);
   virtual void SetCamera(const CCamera &cam);
+  void SkinObject(class CREOcLeaf *re, CCObject *obj);
+  // The 3D engine's coverage buffer (occlusion culling) projects bounding
+  // boxes with these; the NULL renderer leaves them unset, which hid brushes.
+  virtual void GetModelViewMatrix(float *mat);
+  virtual void GetModelViewMatrix(double *mat);
+  virtual void GetProjectionMatrix(float *mat);
+  virtual void GetProjectionMatrix(double *mat);
   virtual void EF_EndEf3D(int nFlags);
   // The NULL renderer (built with NULL_RENDERER) hands out the default shader
   // for everything; a real renderer needs the materials and shader scripts.
@@ -312,11 +320,12 @@ private:
   STexPicVK *m_pWhite3D = nullptr;
   vk::Buffer m_DefaultAttribs;   // white colour, uv 0: attributes a vertex format lacks
   vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D;
+  std::unordered_set<CCObject *> m_Skinned;   // characters skinned this frame
+  int m_SkinnedFrame = -1;
   int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)
   std::vector<int> m_ShotFrames;
-  int m_QuitAfterFrames = 0;
   std::string m_ShotDir;
   std::string m_PendingShot;
   int m_nValidationErrors = 0;

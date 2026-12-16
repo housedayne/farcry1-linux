@@ -129,12 +129,14 @@ add_library(XRenderVK MODULE
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_draw.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_textures.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/vk_world.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../src/common/fc_testaids.cpp
   ${VK_SHADER_HEADERS})
 set_target_properties(XRenderVK PROPERTIES PREFIX "" OUTPUT_NAME xrendervk SUFFIX ".so"
                       POSITION_INDEPENDENT_CODE ON)
 target_include_directories(XRenderVK PRIVATE ${XRenderNULL_INCLUDES}
   ${FARCRY_SOURCE_ROOT}/RenderDll ${FARCRY_SOURCE_ROOT}/RenderDll/Common
-  ${FARCRY_SOURCE_ROOT}/RenderDll/XRenderNULL ${VK_SHADER_OUT})
+  ${FARCRY_SOURCE_ROOT}/RenderDll/XRenderNULL ${VK_SHADER_OUT}
+  ${CMAKE_CURRENT_LIST_DIR}/../src/common)
 target_compile_definitions(XRenderVK PRIVATE ${XRenderNULL_DEFINES} XRENDERVK)
 target_link_libraries(XRenderVK PRIVATE farcry_engine_flags SDL2::SDL2 Vulkan::Vulkan ZLIB::ZLIB)
 
