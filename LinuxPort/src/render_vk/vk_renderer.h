@@ -156,6 +156,7 @@ public:
   virtual void ReleaseIndexBuffer(SVertexStream *dest);
   virtual void SetCamera(const CCamera &cam);
   void SkinObject(class CREOcLeaf *re, CCObject *obj);
+  void DrawSky(class CRESky *re, SShader *ef);
   // The 3D engine's coverage buffer (occlusion culling) projects bounding
   // boxes with these; the NULL renderer leaves them unset, which hid brushes.
   virtual void GetModelViewMatrix(float *mat);

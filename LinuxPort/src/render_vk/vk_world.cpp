@@ -20,6 +20,8 @@
 
 #include "CREOcLeaf.h"
 #include <ICryAnimation.h>
+#include <CRESky.h>
+#include <I3DEngine.h>
 #include "mesh_vert.h"
 #include "mesh_frag.h"
 
@@ -812,6 +814,84 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Sky: the sky box faces around the camera, as CRESky::mfDraw does (pass 0),
+// with no depth test; the sides reach below the horizon by an amount that
+// follows the camera's height above the water.
+
+void CVKRenderer::DrawSky(CRESky *re, SShader *ef)
+{
+  if (!ef->m_Sky || !ef->m_Sky->m_SkyBox[0] || !ef->m_Sky->m_SkyBox[1] || !ef->m_Sky->m_SkyBox[2])
+    return;
+  const float S = SKY_BOX_SIZE;
+  Vec3d camera = GetCamera().GetPos();
+  Matrix44 m;
+  m.SetIdentity();
+  m.SetTranslationOLD(camera);
+  const Mat4 mvp = FromMatrix44(m) * m_ViewProj3D;
+
+  camera.z = max(0.0f, camera.z);
+  float fWaterCamDiff = max(0.0f, camera.z - re->m_fTerrainWaterLevel);
+  float fMaxDist = iSystem->GetI3DEngine()->GetMaxViewDist() / 1024.f;
+  float P = fWaterCamDiff / 128 + max(0.0f, fWaterCamDiff * 0.03f / fMaxDist);
+  float D = fWaterCamDiff / 10.0f * S / 124.0f - P + 8;
+  P *= re->m_fSkyBoxStretching;
+  if (re->m_fTerrainWaterLevel > camera.z && SRendItem::m_RecurseLevel == 1)
+    P = D = fWaterCamDiff;
+
+  const int prevState = m_CurState, prevCull = m_CullMode;
+  STexPicVK *prevTex = m_pCurTex;
+  const bool prevTMU = m_bTMUEnabled;
+  m_CurState = GS_NODEPTHTEST | (re->m_fAlpha < 1.f ? (GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA) : 0);
+  m_CullMode = R_CULL_DISABLE;
+  m_bTMUEnabled = true;
+  UCol c;
+  c.bcolor[0] = c.bcolor[1] = c.bcolor[2] = 255;
+  c.bcolor[3] = (byte)(255.f * min(1.0f, max(0.0f, re->m_fAlpha)));
+
+  auto face = [&](STexPic *tex, const float (*pos)[3], const float (*uv)[2], int n) {
+    struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F v[6];
+    for (int i = 0; i < n; i++)
+    {
+      v[i].xyz = Vec3(pos[i][0], pos[i][1], pos[i][2]);
+      v[i].color = c;
+      v[i].st[0] = uv[i][0];
+      v[i].st[1] = uv[i][1];
+    }
+    m_pCurTex = UsableTexture(tex);
+    if (m_pCurTex)
+      Draw(v, n, nullptr, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, mvp, 0);
+  };
+  { // top
+    const float p[4][3] = {{S, -S, S}, {-S, -S, S}, {S, S, S}, {-S, S, S}};
+    const float t[4][2] = {{1, 0}, {0, 0}, {1, 1}, {0, 1}};
+    face(ef->m_Sky->m_SkyBox[2], p, t, 4);
+  }
+  const float tSide[6][2] = {{1, 0}, {0, 0}, {1, 0.5f}, {0, 0.5f}, {1, 0.5f}, {0, 0.5f}};
+  const float tSide2[6][2] = {{1, 1}, {0, 1}, {1, 0.5f}, {0, 0.5f}, {1, 0.5f}, {0, 0.5f}};
+  { // s
+    const float p[6][3] = {{-S, -S, S}, {S, -S, S}, {-S, -S, -P}, {S, -S, -P}, {-S, -S, -D}, {S, -S, -D}};
+    face(ef->m_Sky->m_SkyBox[1], p, tSide, 6);
+  }
+  { // e
+    const float p[6][3] = {{-S, S, S}, {-S, -S, S}, {-S, S, -P}, {-S, -S, -P}, {-S, S, -D}, {-S, -S, -D}};
+    face(ef->m_Sky->m_SkyBox[1], p, tSide2, 6);
+  }
+  { // n
+    const float p[6][3] = {{S, S, S}, {-S, S, S}, {S, S, -P}, {-S, S, -P}, {S, S, -D}, {-S, S, -D}};
+    face(ef->m_Sky->m_SkyBox[0], p, tSide, 6);
+  }
+  { // w
+    const float p[6][3] = {{S, -S, S}, {S, S, S}, {S, -S, -P}, {S, S, -P}, {S, -S, -D}, {S, S, -D}};
+    face(ef->m_Sky->m_SkyBox[0], p, tSide2, 6);
+  }
+  m_CurState = prevState;
+  m_CullMode = prevCull;
+  m_pCurTex = prevTex;
+  m_bTMUEnabled = prevTMU;
+}
+
 void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
 {
   int nObject, nFog;
@@ -828,6 +908,10 @@ void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
   {
     case eDATA_OcLeaf:
       DrawLeaf((CREOcLeaf *)re, pShader, pRes, obj);
+      break;
+    case eDATA_Sky:
+      DrawSky((CRESky *)re, pShader);
+      m_n3DDrawn++;
       break;
     default:
       break;   // terrain, sky, water, particles, ...: later stages
