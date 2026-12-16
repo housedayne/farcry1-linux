@@ -11,12 +11,12 @@ sound and video are next (see the roadmap below).
 ## Build
 
 Requirements: Linux x86-64, CMake 3.20+, GCC 9+ (tested with GCC 13 and
-16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, vkd3d 2.1+ and DXVK
+16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, FFmpeg, vkd3d 2.1+ and DXVK
 Native's D3D9 library (`../scripts/build-dxvk.sh` builds it; needs meson and
 ninja).
 
 ```sh
-sudo pacman -S --needed cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis vkd3d meson ninja   # Arch, CachyOS
+sudo pacman -S --needed cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis ffmpeg vkd3d meson ninja   # Arch, CachyOS
 scripts/build-dxvk.sh ~/fc-deps/dxvk
 ```
 
@@ -102,7 +102,8 @@ renderer on DXVK (`xrenderd3d9.so`), `"Vulkan"` the new Vulkan renderer
 `FCData/Textures.pak` and `Languages/` (fonts and menu text).
 
 What works at this stage: the menus, the console, mouse and keyboard, 3D
-levels (tested on `mp_cliffside`) and sound. No video yet.
+levels (tested on `mp_cliffside`), sound and the Bink videos (intros,
+cutscenes).
 
 Console commands can be given on the command line, in quotes, as Far Cry
 did on Windows; they run once the game has started. To host a multiplayer
@@ -178,7 +179,7 @@ the game) work as usual.
 | CryMovie | yes | |
 | CryFont | yes | |
 | CryNetwork | yes | Ubi.com (`NOT_USE_UBICOM_SDK`) and PunkBuster disabled |
-| CryGame | yes | |
+| CryGame | yes | Bink videos on FFmpeg (`src/bink/`) |
 | XRenderNULL | yes | No JPEG export in 64-bit builds (as on Windows x64) |
 | XRenderD3D9 | yes | Crytek's D3D9 renderer on DXVK Native; shaders compiled by vkd3d (`src/d3dx9/`), window on SDL2. The default |
 | XRenderVK | yes, 2D | New Vulkan renderer (`src/render_vk/`) for the modernisation stage: menus, fonts, textures |
@@ -231,6 +232,7 @@ have no AI characters. Single-player needs the real AI.
 * `src/common/` — test aids shared by the renderers.
 * `src/render_vk/` — the Vulkan renderer (see "Renderer design" below).
 * `src/null_ai/` — the stand-in AI module.
+* `src/bink/` — the Bink video functions CryGame's video panel uses, on FFmpeg.
 * `src/crysound/` — the sound library CrySoundSystem links (FMOD 3 API, software mixer on SDL2, with reverb and Doppler).
 * `src/null_sound/` — the silent stand-in sound module (`FARCRY_SILENT_SOUND`).
 * `tests/` — `platform_tests`, `winbase_tests` and `dinput_tests`. They do not use `assert`,

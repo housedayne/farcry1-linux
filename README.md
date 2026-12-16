@@ -14,8 +14,9 @@ the Far Cry source code or any game files. To use it you need:
   the retail game data and keeps it running headless.
 * The game client starts, shows the menus and **renders 3D levels** through
   Crytek's original Direct3D 9 renderer running on DXVK (Direct3D 9 on
-  Vulkan), with keyboard, mouse, gamepad and sound. Tested so far on the multiplayer map
-  `mp_cliffside`. No cutscene videos yet; single-player needs the AI (see
+  Vulkan), with keyboard, mouse, gamepad, sound and the intro and cutscene
+  videos. Tested so far on the multiplayer map
+  `mp_cliffside`.  single-player needs the AI (see
   Known blockers).
 
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
@@ -37,12 +38,12 @@ for module-by-module status and the full roadmap.
 ## Build
 
 Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13 and
-16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, vkd3d 2.1+ (its HLSL
+16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, FFmpeg, vkd3d 2.1+ (its HLSL
 shader compiler replaces Microsoft's and NVIDIA's) and, to build DXVK,
 meson and ninja:
 
 ```sh
-sudo pacman -S --needed git cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis vkd3d meson ninja   # Arch, CachyOS
+sudo pacman -S --needed git cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis ffmpeg vkd3d meson ninja   # Arch, CachyOS
 ```
 
 (On Arch-based systems `zlib` may already be provided by `zlib-ng-compat`;
@@ -133,8 +134,6 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
 * **Shaders** come from the game's own `Shaders/Cache` (the original
   compilers' output); shaders missing from it are compiled with vkd3d, whose
   output can differ.
-* **Video** (Bink cutscenes) uses closed Windows libraries (Bink, DivX) and
-  needs a new backend (open video decoders). Cutscenes are skipped for now.
 
 ## License
 

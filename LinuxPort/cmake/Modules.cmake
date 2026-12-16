@@ -16,7 +16,14 @@ farcry_add_module(Cry3DEngine)
 farcry_add_module(CryMovie)
 farcry_add_module(CryFont)
 farcry_add_module(CryNetwork)
-farcry_add_module(CryGame)
+# CryGame, with the Bink video functions its video panel uses implemented on
+# FFmpeg (LinuxPort/src/bink/).
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libswscale libswresample libavutil)
+farcry_add_module(CryGame
+  EXTRA_SOURCES ${CMAKE_CURRENT_LIST_DIR}/../src/bink/bink_ffmpeg.cpp
+  INCLUDES ${CMAKE_CURRENT_LIST_DIR}/../src/bink
+  LIBS PkgConfig::FFMPEG SDL2::SDL2)
 farcry_add_module(XRenderNULL
   # The renderer's shared code (RenderPCH.h, Common/) lives one level up.
   INCLUDES ${FARCRY_SOURCE_ROOT}/RenderDll ${FARCRY_SOURCE_ROOT}/RenderDll/Common

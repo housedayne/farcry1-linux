@@ -1,0 +1,171 @@
+diff --git a/CryCommon/ProjectDefines.h b/CryCommon/ProjectDefines.h
+index 9e5af54..ec5ac31 100644
+--- a/CryCommon/ProjectDefines.h
++++ b/CryCommon/ProjectDefines.h
+@@ -24,7 +24,7 @@
+ 	#define NOT_USE_PUNKBUSTER_SDK
+ #endif
+ 	#define _DATAPROBE
+-	#define NOT_USE_BINK_SDK					// mainly needed for licencees to compile without the Bink integration
++	// Linux port: Bink is provided on FFmpeg (LinuxPort/src/bink/), so NOT_USE_BINK_SDK is not set.
+ 	#define NOT_USE_DIVX_SDK					// mainly needed for licencees to compile without the DivX integration
+ 	#define EXCLUDE_UBICOM_CLIENT_SDK			// to compile a standalone server without the client integration
+ 	#define NOT_USE_UBICOM_SDK					// Ubi.com SDK is Windows-only binaries and the service is shut down
+diff --git a/CryGame/UIVideoPanel.cpp b/CryGame/UIVideoPanel.cpp
+index bf1d8e1..7c5fd43 100644
+--- a/CryGame/UIVideoPanel.cpp
++++ b/CryGame/UIVideoPanel.cpp
+@@ -21,7 +21,7 @@
+ #include "UIDivX_Video.h"
+ #endif
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK) && !defined(LINUX)
+ #pragma comment(lib, "binkw32.lib")
+ #endif
+ 
+@@ -33,7 +33,7 @@ static bool g_bBinkInit = 0;
+ ////////////////////////////////////////////////////////////////////// 
+ CUIVideoPanel::CUIVideoPanel()
+ :
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	m_hBink(0),
+ #endif
+ 	m_bLooping(1), m_bPlaying(0), m_bPaused(0), m_iTextureID(-1), m_pSwapBuffer(0), m_szVideoFile(""), m_bKeepAspect(1)
+@@ -56,7 +56,7 @@ string CUIVideoPanel::GetClassName()
+ ////////////////////////////////////////////////////////////////////// 
+ int CUIVideoPanel::InitBink()
+ {
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (g_bBinkInit)
+ 	{
+ 		return 1;
+@@ -302,7 +302,7 @@ int CUIVideoPanel::Play()
+ 		return 1;
+ 	}	
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		if (m_szVideoFile.empty())
+@@ -363,7 +363,7 @@ int CUIVideoPanel::ReleaseVideo()
+ 		return 1;
+ 	}
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (m_hBink)
+ 	{
+ 		BinkClose(m_hBink);
+@@ -399,7 +399,7 @@ int CUIVideoPanel::Pause(bool bPause)
+ 	}
+ 
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -436,7 +436,7 @@ int CUIVideoPanel::IsPlaying()
+ 		return (m_bPlaying ? 1 : 0);
+ 	}
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -455,7 +455,7 @@ int CUIVideoPanel::IsPaused()
+ 	if (m_DivX_Active){
+ 		return (m_bPaused ? 1 : 0);
+ 	}
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -476,7 +476,7 @@ int CUIVideoPanel::SetVolume(int iTrackID, float fVolume)
+ 		return 1;
+ 	}
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -504,7 +504,7 @@ int CUIVideoPanel::SetPan(int iTrackID, float fPan)
+ 		return 1;
+ 	}
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -535,7 +535,7 @@ int CUIVideoPanel::SetFrameRate(int iFrameRate)
+ 		return 1;
+ 	}
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)	{
+ 		return 0;
+ 	}
+@@ -592,7 +592,7 @@ int CUIVideoPanel::Draw(int iPass)
+ 		float fWidth = pAbsoluteRect.fWidth;
+ 		float fHeight = pAbsoluteRect.fHeight;
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 		if (m_bKeepAspect && m_hBink)
+ 		{
+ 			float fAspect = m_hBink->Width / (float)m_hBink->Height;
+@@ -667,7 +667,7 @@ int CUIVideoPanel::Draw(int iPass)
+ ////////////////////////////////////////////////////////////////////// 
+ int CUIVideoPanel::EnableVideo(bool bEnable)
+ {
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	if (!m_hBink)
+ 	{
+ 		return 0;
+@@ -684,7 +684,7 @@ int CUIVideoPanel::EnableVideo(bool bEnable)
+ ////////////////////////////////////////////////////////////////////// 
+ int CUIVideoPanel::EnableAudio(bool bEnable)
+ {
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 
+ 	if (!m_hBink)
+ 	{
+diff --git a/CryGame/UIVideoPanel.h b/CryGame/UIVideoPanel.h
+index acff589..000f254 100644
+--- a/CryGame/UIVideoPanel.h
++++ b/CryGame/UIVideoPanel.h
+@@ -17,8 +17,12 @@
+ #include "UIWidget.h"
+ #include "UISystem.h"
+ 
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
+-#	include "../BinkSDK/bink.h"
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
++#	if defined(LINUX)
++#		include <fc_bink.h>
++#	else
++#		include "../BinkSDK/bink.h"
++#	endif
+ #endif
+ 
+ 
+@@ -90,7 +94,7 @@ public:
+ 	bool					m_DivX_Active;
+ 
+ 	string				m_szVideoFile;
+-#if !defined(WIN64) && !defined(LINUX) && !defined(NOT_USE_BINK_SDK)
++#if !defined(WIN64) && !defined(NOT_USE_BINK_SDK)	// Linux port: Bink on FFmpeg
+ 	HBINK					m_hBink;
+ #endif
+ 	bool					m_bPaused;

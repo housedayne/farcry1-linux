@@ -331,3 +331,17 @@ Engine changes:
   (`CADPCMDecoderInstance::Close`) from other files. GCC keeps no out-of-line
   copy in optimised builds, so `crysoundsystem.so` failed to load ("undefined
   symbol"). The `inline` marks are removed.
+
+## Cutscene videos (patch 0010)
+
+The game plays its intro logos and mission cutscenes (`Languages/Movies/`,
+Bink `.bik` files) through `CUIVideoPanel`, which calls RAD's closed Bink
+library. The port implements the 18 Bink functions the panel uses on FFmpeg,
+which decodes Bink video and audio: `LinuxPort/src/bink/` (our own header
+`fc_bink.h` in place of RAD's `bink.h`). Files are read through CryPak; the
+soundtrack plays on an SDL audio device of its own.
+
+* `CryCommon/ProjectDefines.h`: `NOT_USE_BINK_SDK` is no longer set on Linux
+  (DivX stays off; the game's videos are all Bink).
+* `CryGame/UIVideoPanel.cpp`, `.h`: the Bink code paths are no longer
+  excluded for `LINUX`; the header includes `fc_bink.h` there.
