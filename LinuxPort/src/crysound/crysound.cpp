@@ -95,7 +95,7 @@ const int kMaxChannels = 256;
 struct Channel
 {
   bool used = false;
-  unsigned gen = 0;
+  unsigned gen = 1; // never 0 (see Handle)
   CS_SAMPLE *sample = NULL;
   CS_STREAM *stream = NULL;
   double pos = 0;            // frames
@@ -156,7 +156,9 @@ CS_DSPUNIT g_musicUnit = {NULL, CS_DSP_DEFAULTPRIORITY_MUSICUNIT, NULL, true};
 CS_DSPUNIT g_clipUnit = {NULL, CS_DSP_DEFAULTPRIORITY_CLIPANDCOPYUNIT, NULL, true};
 
 // Channel handles: index | generation << 12 (as FMOD 3 does), so a handle
-// of a channel that was reused no longer matches.
+// of a channel that was reused no longer matches. The generation is never 0,
+// so no handle is 0: CSound treats a channel <= 0 as "none" and would never
+// stop it (the menu music, the first sound played, kept playing in game).
 int Handle(int i) { return i | (int)((g_ch[i].gen & 0x7ffff) << 12); }
 
 Channel *Get(int handle)
@@ -197,6 +199,7 @@ void Free(Channel &c)
   c.sample = NULL;
   c.stream = NULL;
   c.gen++;
+  if ((c.gen & 0x7ffff) == 0) c.gen++;
 }
 
 int Alloc(int requested, int priority)
