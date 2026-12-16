@@ -15,9 +15,8 @@ the Far Cry source code or any game files. To use it you need:
 * The game client starts, shows the menus and **renders 3D levels** through
   Crytek's original Direct3D 9 renderer running on DXVK (Direct3D 9 on
   Vulkan), with keyboard, mouse, gamepad, sound and the intro and cutscene
-  videos. Tested so far on the multiplayer map
-  `mp_cliffside`.  single-player needs the AI (see
-  Known blockers).
+  videos. Tested so far on the multiplayer map `mp_cliffside`.
+  Single-player needs the AI's complete source (see Known blockers).
 
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
 rates, visual upgrades). For the faithful port the game uses its own D3D9
@@ -127,10 +126,19 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
 
 ## Known blockers
 
-* **AI source missing:** 13 of CryAISystem's 21 files are not in the source
-  release, including its core. A stand-in AI module with no AI behaviour is
-  built instead, which is enough for multiplayer maps; single-player needs
-  the AI found or rebuilt.
+* **AI source missing from the release:** 29 of CryAISystem's 50 files,
+  including the AI's core, are not in the source release. Without them a
+  stand-in AI module is built: enough for multiplayer, but single-player has
+  no enemies. If you have a copy of the complete module (a `CryAISystem`
+  folder or a .zip of it), add it before building:
+
+  ```sh
+  farcry1-linux/scripts/add-ai-source.sh /path/to/CryAISystem.zip /path/to/Far-Cry-1-Source-Full
+  ```
+
+  It copies only the missing files and applies the port's small Linux fixes
+  to them (`patches/ai/`); the AI source itself is not part of this
+  repository.
 * **Shaders** come from the game's own `Shaders/Cache` (the original
   compilers' output); shaders missing from it are compiled with vkd3d, whose
   output can differ.

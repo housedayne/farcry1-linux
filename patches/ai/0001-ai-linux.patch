@@ -1,0 +1,310 @@
+diff --git a/CryAISystem/AIAttribute.cpp b/CryAISystem/AIAttribute.cpp
+index 3b192f7..8a7dafa 100644
+--- a/CryAISystem/AIAttribute.cpp
++++ b/CryAISystem/AIAttribute.cpp
+@@ -1,5 +1,5 @@
+-#include "stdafx.h"
+-#include "aiattribute.h"
++#include "StdAfx.h"
++#include "AIAttribute.h"
+ 
+ CAIAttribute::CAIAttribute(void)
+ {
+diff --git a/CryAISystem/AIAttribute.h b/CryAISystem/AIAttribute.h
+index 8c41abd..c1f0ae2 100644
+--- a/CryAISystem/AIAttribute.h
++++ b/CryAISystem/AIAttribute.h
+@@ -1,7 +1,7 @@
+ #ifndef _AI_ATTRIBUTE_
+ #define _AI_ATTRIBUTE_
+ 
+-#include "aiobject.h"
++#include "AIObject.h"
+ 
+ class CAIAttribute : public CAIObject
+ {
+diff --git a/CryAISystem/AIAutoBalance.cpp b/CryAISystem/AIAutoBalance.cpp
+index 5e82908..287abb8 100644
+--- a/CryAISystem/AIAutoBalance.cpp
++++ b/CryAISystem/AIAutoBalance.cpp
+@@ -1,10 +1,10 @@
+-#include "stdafx.h"
+-#include "aiautobalance.h"
+-#include "caisystem.h"
+-#include <irenderer.h>
+-#include <isystem.h>
+-#include <itimer.h>
+-#include <iconsole.h>
++#include "StdAfx.h"
++#include "AIAutoBalance.h"
++#include "CAISystem.h"
++#include <IRenderer.h>
++#include <ISystem.h>
++#include <ITimer.h>
++#include <IConsole.h>
+ 
+ CAIAutoBalance::CAIAutoBalance(void)
+ {
+diff --git a/CryAISystem/AIAutoBalance.h b/CryAISystem/AIAutoBalance.h
+index 97c9060..fb0c3d5 100644
+--- a/CryAISystem/AIAutoBalance.h
++++ b/CryAISystem/AIAutoBalance.h
+@@ -1,7 +1,7 @@
+ #ifndef _AI_AUTOBALANCE_
+ #define _AI_AUTOBALANCE_
+ 
+-#include <iaisystem.h>
++#include <IAISystem.h>
+ #include <vector>
+ 
+ typedef std::vector<float> VectorOfFloats;
+diff --git a/CryAISystem/AIMemStats.cpp b/CryAISystem/AIMemStats.cpp
+index 4b2ae00..caf6acc 100644
+--- a/CryAISystem/AIMemStats.cpp
++++ b/CryAISystem/AIMemStats.cpp
+@@ -1,12 +1,12 @@
+-#include "stdafx.h"
+-#include <crysizer.h>
++#include "StdAfx.h"
++#include <CrySizer.h>
+ #include "CAISystem.h"
+ #include "Puppet.h"
+ #include "AIVehicle.h"
+ #include "AIPlayer.h"
+ #include "GoalPipe.h"
+ #include "GoalOp.h"
+-#include "aiautobalance.h"
++#include "AIAutoBalance.h"
+ 
+ 
+ 
+diff --git a/CryAISystem/AIObject.cpp b/CryAISystem/AIObject.cpp
+index c70c8fa..ef7dae4 100644
+--- a/CryAISystem/AIObject.cpp
++++ b/CryAISystem/AIObject.cpp
+@@ -2,9 +2,9 @@
+ //
+ //////////////////////////////////////////////////////////////////////
+ 
+-#include "stdafx.h"
++#include "StdAfx.h"
+ #include "AIObject.h"
+-#include "CAIsystem.h"
++#include "CAISystem.h"
+ #include "Graph.h"
+ #include <float.h>
+ #include <ISystem.h>
+diff --git a/CryAISystem/AIPlayer.cpp b/CryAISystem/AIPlayer.cpp
+index 3a47804..a9077c1 100644
+--- a/CryAISystem/AIPlayer.cpp
++++ b/CryAISystem/AIPlayer.cpp
+@@ -1,5 +1,5 @@
+-#include "stdafx.h"
+-#include "aiplayer.h"
++#include "StdAfx.h"
++#include "AIPlayer.h"
+ 
+ CAIPlayer::CAIPlayer(void)
+ {
+diff --git a/CryAISystem/AIPlayer.h b/CryAISystem/AIPlayer.h
+index 28ec8b2..e6c0380 100644
+--- a/CryAISystem/AIPlayer.h
++++ b/CryAISystem/AIPlayer.h
+@@ -1,7 +1,7 @@
+ #ifndef _AI_PLAYER_
+ #define _AI_PLAYER_
+ 
+-#include "aiobject.h"
++#include "AIObject.h"
+ 
+ class CAIPlayer :	public CAIObject
+ {
+diff --git a/CryAISystem/AIVehicle.cpp b/CryAISystem/AIVehicle.cpp
+index f401bde..ea45d7a 100644
+--- a/CryAISystem/AIVehicle.cpp
++++ b/CryAISystem/AIVehicle.cpp
+@@ -1,5 +1,5 @@
+-#include "stdafx.h"
+-#include "aivehicle.h"
++#include "StdAfx.h"
++#include "AIVehicle.h"
+ 
+ //#include <algorithm>
+ #include "GoalOp.h"
+@@ -13,7 +13,7 @@
+ #include <ITimer.h>
+ #include <IConsole.h>
+ #include "VertexList.h"
+-#include <stream.h>
++#include <Stream.h>
+ 
+ 
+ CAIVehicle::CAIVehicle(void)
+diff --git a/CryAISystem/AIVehicle.h b/CryAISystem/AIVehicle.h
+index c0e1a43..6d64062 100644
+--- a/CryAISystem/AIVehicle.h
++++ b/CryAISystem/AIVehicle.h
+@@ -1,7 +1,7 @@
+ #ifndef _AI_VEHICLE_
+ #define _AI_VEHICLE_
+ 
+-//#include "aiobject.h"
++//#include "AIObject.h"
+ #include "Puppet.h"
+ 
+ #include "CAISystem.h"
+diff --git a/CryAISystem/BuildingIDManager.cpp b/CryAISystem/BuildingIDManager.cpp
+index 5abdffe..727651c 100644
+--- a/CryAISystem/BuildingIDManager.cpp
++++ b/CryAISystem/BuildingIDManager.cpp
+@@ -1,5 +1,5 @@
+-#include "stdafx.h"
+-#include "buildingidmanager.h"
++#include "StdAfx.h"
++#include "BuildingIDManager.h"
+ 
+ CBuildingIDManager::CBuildingIDManager(void)
+ {
+diff --git a/CryAISystem/CAISystem.cpp b/CryAISystem/CAISystem.cpp
+index 6418819..0ee868f 100644
+--- a/CryAISystem/CAISystem.cpp
++++ b/CryAISystem/CAISystem.cpp
+@@ -1,4 +1,4 @@
+-#include "stdafx.h"
++#include "StdAfx.h"
+ #include <IPhysics.h>
+ 
+ #if !defined(LINUX)
+@@ -25,19 +25,19 @@
+ #include <ILog.h>
+ 
+ // important stuff
+-#include "graph.h"
++#include "Graph.h"
+ #include <ITimer.h>
+ #include <IConsole.h>
+ 
+ #include "Puppet.h"
+ #include "AIVehicle.h"
+-#include "aiattribute.h"
++#include "AIAttribute.h"
+ #include "GoalPipe.h"
+ #include "GoalOp.h"
+ #include "AIPlayer.h"
+ #include <algorithm>
+ #include "PipeUser.h"
+-#include "aiautobalance.h"
++#include "AIAutoBalance.h"
+ 
+ 
+ #if defined(WIN32) && defined(_DEBUG) 
+diff --git a/CryAISystem/CAISystem.h b/CryAISystem/CAISystem.h
+index d5cfd89..dd389fe 100644
+--- a/CryAISystem/CAISystem.h
++++ b/CryAISystem/CAISystem.h
+@@ -7,8 +7,8 @@
+ #include "Graph.h"
+ #include <map>
+ #include <string>
+-#include "buildingidmanager.h"
+-#include "vertexlist.h"
++#include "BuildingIDManager.h"
++#include "VertexList.h"
+ 
+ 
+ 
+diff --git a/CryAISystem/CTriangulator.cpp b/CryAISystem/CTriangulator.cpp
+index 208f95c..19d2e7b 100644
+--- a/CryAISystem/CTriangulator.cpp
++++ b/CryAISystem/CTriangulator.cpp
+@@ -1,4 +1,4 @@
+-#include "stdafx.h"
++#include "StdAfx.h"
+ #include "CTriangulator.h"
+ #include <math.h>
+ #include <algorithm>
+diff --git a/CryAISystem/CTriangulator.h b/CryAISystem/CTriangulator.h
+index ddccdb8..009a8be 100644
+--- a/CryAISystem/CTriangulator.h
++++ b/CryAISystem/CTriangulator.h
+@@ -41,8 +41,12 @@ typedef struct Tri
+ } Tri;
+ 
+ #if defined(__MWERKS__) || defined(LINUX)
++#if defined(LINUX)
++// Linux port: WinBase.h already defines POINT as two 32-bit integers.
++#else
+ struct POINT {int x,y; };
+ #endif
++#endif
+ 
+ typedef struct tagMyPoint : public POINT
+ {
+diff --git a/CryAISystem/CryAISystem.cpp b/CryAISystem/CryAISystem.cpp
+index dfc8c67..2b651b1 100644
+--- a/CryAISystem/CryAISystem.cpp
++++ b/CryAISystem/CryAISystem.cpp
+@@ -1,9 +1,9 @@
+ 	// CryAISystem.cpp : Defines the entry point for the DLL application.
+ //
+ 
+-#include "stdafx.h"
+-#include "cryaisystem.h"
+-#include "caisystem.h"
++#include "StdAfx.h"
++#include "CryAISystem.h"
++#include "CAISystem.h"
+ #include <ISystem.h>
+ 
+ #if defined(WIN32) && defined(_DEBUG) 
+diff --git a/CryAISystem/Formation.cpp b/CryAISystem/Formation.cpp
+index 55dbb09..dbeb206 100644
+--- a/CryAISystem/Formation.cpp
++++ b/CryAISystem/Formation.cpp
+@@ -1,5 +1,5 @@
+-#include "stdafx.h"
+-#include "formation.h"
++#include "StdAfx.h"
++#include "Formation.h"
+ #include "AIObject.h"
+ #include "CAISystem.h"
+ #include <Cry_Math.h>
+@@ -56,7 +56,7 @@ void CFormation::Create(FormationDescriptor & desc)
+ 
+ 		m_vPoints.push_back(pos);
+ 		m_vWorldPoints.push_back(pFormationDummy);
+-		m_vReservations.push_back(false);
++		m_vReservations.push_back((CAIObject*)0);	// Linux port: was false (no longer a null pointer constant in C++11)
+ 	}
+ 
+ }
+diff --git a/CryAISystem/GoalOp.cpp b/CryAISystem/GoalOp.cpp
+index 093be35..262936d 100644
+--- a/CryAISystem/GoalOp.cpp
++++ b/CryAISystem/GoalOp.cpp
+@@ -3,10 +3,10 @@
+ //////////////////////////////////////////////////////////////////////
+ 
+ 
+-#include "stdafx.h"
++#include "StdAfx.h"
+ #include "GoalOp.h"
+ #include "Puppet.h"
+-#include "aivehicle.h"
++#include "AIVehicle.h"
+ #include <ISystem.h>
+ #include <ITimer.h>
+ #include <IPhysics.h>
+diff --git a/CryAISystem/GoalPipe.cpp b/CryAISystem/GoalPipe.cpp
+index a93e561..59187f4 100644
+--- a/CryAISystem/GoalPipe.cpp
++++ b/CryAISystem/GoalPipe.cpp
+@@ -2,7 +2,7 @@
+ //
+ //////////////////////////////////////////////////////////////////////
+ 
+-#include "stdafx.h"
++#include "StdAfx.h"
+ #include "CAISystem.h"
+ #include "GoalPipe.h"
+ #include "GoalOp.h"

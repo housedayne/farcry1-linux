@@ -65,13 +65,27 @@ add_executable(farcry_server
 target_include_directories(farcry_server PRIVATE ${FARCRY_SOURCE_ROOT}/FarCry_WinSV)
 target_link_libraries(farcry_server PRIVATE farcry_engine_flags farcry_platform)
 
-# Stand-in for CryAISystem, whose core source files are missing from the
-# release (see LinuxPort/src/null_ai/NullAISystem.cpp). Built as cryaisystem.so
-# so the engine loads it in place of the real module.
-add_library(CryAISystemNull MODULE ${CMAKE_CURRENT_LIST_DIR}/../src/null_ai/NullAISystem.cpp)
-set_target_properties(CryAISystemNull PROPERTIES PREFIX "" OUTPUT_NAME cryaisystem SUFFIX ".so"
-                      POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(CryAISystemNull PRIVATE farcry_engine_flags)
+# AI. The source release lacks 29 of CryAISystem's 50 files, including its
+# core (CAISystem, AIObject, GoalOp, ...). With the complete module in the
+# source tree (scripts/add-ai-source.sh adds a copy you have), the real AI is
+# built; otherwise a stand-in without AI characters
+# (LinuxPort/src/null_ai/NullAISystem.cpp). Both are built as cryaisystem.so.
+if(EXISTS ${FARCRY_SOURCE_ROOT}/CryAISystem/CAISystem.cpp)
+  file(GLOB _ai_sources ${FARCRY_SOURCE_ROOT}/CryAISystem/*.cpp)
+  add_library(CryAISystem MODULE ${_ai_sources})
+  set_target_properties(CryAISystem PROPERTIES PREFIX "" OUTPUT_NAME cryaisystem SUFFIX ".so"
+                        POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(CryAISystem PRIVATE ${FARCRY_SOURCE_ROOT}/CryAISystem ${FARCRY_SOURCE_ROOT}/CryCommon)
+  target_compile_definitions(CryAISystem PRIVATE CRYAISYSTEM_EXPORTS)
+  target_link_libraries(CryAISystem PRIVATE farcry_engine_flags)
+  message(STATUS "CryAISystem: complete source found, building the real AI")
+else()
+  add_library(CryAISystemNull MODULE ${CMAKE_CURRENT_LIST_DIR}/../src/null_ai/NullAISystem.cpp)
+  set_target_properties(CryAISystemNull PROPERTIES PREFIX "" OUTPUT_NAME cryaisystem SUFFIX ".so"
+                        POSITION_INDEPENDENT_CODE ON)
+  target_link_libraries(CryAISystemNull PRIVATE farcry_engine_flags)
+  message(STATUS "CryAISystem: core source missing, building the stand-in without AI characters")
+endif()
 
 # Silent stand-in for CrySoundSystem; see
 # LinuxPort/src/null_sound/NullSoundSystem.cpp. Built as crysoundsystem.so

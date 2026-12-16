@@ -186,7 +186,7 @@ the game) work as usual.
 | CryInput | yes | DirectInput 8 provided on SDL2 (`src/input_sdl/`), with gamepads |
 | farcry | yes | Client launcher (`src/launcher/`), replaces `FARCRY/Main.cpp`'s `WinMain` |
 | farcry_server | yes | Crytek's Linux dedicated-server `main()` |
-| CryAISystem | stand-in | 13 of its 21 source files are missing; a no-op AI module is built instead (see below) |
+| CryAISystem | with the full source | The release lacks the AI's core. With a copy of the complete module, `scripts/add-ai-source.sh` adds it and the real AI is built; otherwise a stand-in without AI characters (`src/null_ai/`) |
 | CrySoundSystem | yes | Crytek's module with our own `crysound` (the FMOD 3 API it linked) on SDL2 audio, `src/crysound/`. `-DFARCRY_SILENT_SOUND=ON` builds the silent stand-in instead |
 | XRenderOGL | not built | OpenGL renderer; not needed |
 

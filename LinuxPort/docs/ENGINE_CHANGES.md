@@ -345,3 +345,20 @@ soundtrack plays on an SDL audio device of its own.
   (DivX stays off; the game's videos are all Bink).
 * `CryGame/UIVideoPanel.cpp`, `.h`: the Bink code paths are no longer
   excluded for `LINUX`; the header includes `fc_bink.h` there.
+
+## The AI (patches/ai/, optional)
+
+The source release lacks 29 of CryAISystem's 50 files, the AI's core among
+them, so the port builds a stand-in without AI characters by default. With a
+copy of the complete module, `scripts/add-ai-source.sh` adds the missing files
+(never replacing those already there) and applies `patches/ai/0001-ai-linux.patch`;
+CMake then builds the real `cryaisystem.so`. The patch:
+
+* fixes the letter case of `#include` names (`stdafx.h` -> `StdAfx.h`, ...);
+* `CTriangulator.h`: uses WinBase.h's `POINT` (two 32-bit integers, like the
+  file's own) instead of redefining it;
+* `Formation.cpp`: a null pointer instead of `false` for an empty reservation
+  (`false` is no longer a null pointer constant in C++11).
+
+The AI's navigation files (`.bai`) were already made portable by Crytek for
+the 64-bit Windows release (fixed-size fields); they load unchanged.
