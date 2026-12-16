@@ -323,3 +323,11 @@ Engine changes:
   MSVC inline assembly.
 * `CrySoundSystem/Sound.cpp`: `CHECK_LOADED(SetLoopPoints, )` - the macro's
   second (empty) argument, which MSVC accepted missing.
+
+## Sound in optimised builds (patch 0009)
+
+* `CrySoundSystem/ADPCMDecoder.cpp`: Crytek defined the decoder's member
+  functions `inline` in the .cpp file, while the header calls one of them
+  (`CADPCMDecoderInstance::Close`) from other files. GCC keeps no out-of-line
+  copy in optimised builds, so `crysoundsystem.so` failed to load ("undefined
+  symbol"). The `inline` marks are removed.

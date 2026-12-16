@@ -27,7 +27,12 @@ for f in "$bin"/*.so "$bin"/farcry_server; do
   nm -D --undefined-only "$f" | awk '$1 == "U" {print $2}' | grep -v '@' | sort -u > "$tmp/undef"
   # Plus what the module's own linked libraries (SDL2, Vulkan, zlib...) define.
   cp "$tmp/defined" "$tmp/have"
-  case "$(basename "$f")" in xrender*) nm -D --defined-only "$f" 2>/dev/null | awk '{print $NF}' >> "$tmp/have" ;; esac
+  # Renderers are checked alone; other modules may use what the default
+  # renderer (always one of them is loaded) provides.
+  case "$(basename "$f")" in
+    xrender*) nm -D --defined-only "$f" 2>/dev/null | awk '{print $NF}' >> "$tmp/have" ;;
+    *) [ -e "$bin/xrenderd3d9.so" ] && nm -D --defined-only "$bin/xrenderd3d9.so" 2>/dev/null | awk '{print $NF}' >> "$tmp/have" ;;
+  esac
   LD_LIBRARY_PATH="$bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$f" 2>/dev/null |
     awk '$2 == "=>" && $3 ~ /^\// {print $3}' | while read -r lib; do
       nm -D --defined-only "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//'

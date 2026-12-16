@@ -1,0 +1,159 @@
+diff --git a/CrySoundSystem/ADPCMDecoder.cpp b/CrySoundSystem/ADPCMDecoder.cpp
+index c287f98..cbed38d 100644
+--- a/CrySoundSystem/ADPCMDecoder.cpp
++++ b/CrySoundSystem/ADPCMDecoder.cpp
+@@ -1,4 +1,7 @@
+ #include "StdAfx.h"
++// Linux port: the member functions below were marked inline although other
++// files call them (CADPCMDecoderInstance::Close from the header); GCC keeps no
++// out-of-line copy in optimised builds, so the marks are removed.
+ #include <CrySizer.h>
+ #include <ISound.h>
+ #include <ISystem.h>
+@@ -29,17 +32,17 @@ CADPCMDecoder::CADPCMDecoder(IMusicSystem *pMusicSystem) : m_bOpen(false)
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline CADPCMDecoder::~CADPCMDecoder()
++CADPCMDecoder::~CADPCMDecoder()
+ {
+ 	Close();
+ }
+ 
+-inline const bool CADPCMDecoder::IsOpen()const
++const bool CADPCMDecoder::IsOpen()const
+ {
+ 	return m_bOpen;
+ }
+ 
+-inline FILE* CADPCMDecoder::GetNewFileHandle()
++FILE* CADPCMDecoder::GetNewFileHandle()
+ {
+ 	FILE *pNewFile = m_pPak->FOpen(m_szFilename.c_str(), "rb");
+ 	if (!pNewFile)
+@@ -47,7 +50,7 @@ inline FILE* CADPCMDecoder::GetNewFileHandle()
+ 	return pNewFile;
+ }
+ 
+-inline void CADPCMDecoder::CloseFileHandle(FILE*& pFile)
++void CADPCMDecoder::CloseFileHandle(FILE*& pFile)
+ {
+ 	if (pFile) 
+ 	{
+@@ -56,7 +59,7 @@ inline void CADPCMDecoder::CloseFileHandle(FILE*& pFile)
+ 	}
+ }
+ 
+-inline void CADPCMDecoder::SetFileInfo(const unsigned int cuiSampleCount, const bool cbIs44KHz)
++void CADPCMDecoder::SetFileInfo(const unsigned int cuiSampleCount, const bool cbIs44KHz)
+ {
+ 	m_FileInfo.nSamples = cuiSampleCount;//already doubled up
+ 	m_b44KHz			= cbIs44KHz;
+@@ -64,7 +67,7 @@ inline void CADPCMDecoder::SetFileInfo(const unsigned int cuiSampleCount, const
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline bool CADPCMDecoder::Open(const char *pszFilename)
++bool CADPCMDecoder::Open(const char *pszFilename)
+ {
+ 	m_FileInfo.sFilename			= pszFilename;
+ 	m_szFilename					= pszFilename;//damn it, but how can i get a const char* from the other string type, why do we have an own?
+@@ -73,32 +76,32 @@ inline bool CADPCMDecoder::Open(const char *pszFilename)
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline bool CADPCMDecoder::Close()
++bool CADPCMDecoder::Close()
+ {
+ 	m_bOpen = false;
+ 	return true;
+ }
+ 
+-inline const char* CADPCMDecoder::FileName() const
++const char* CADPCMDecoder::FileName() const
+ {
+ 	return m_szFilename.c_str();
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline bool CADPCMDecoder::GetFileInfo(SMusicPatternFileInfo &FileInfo) 
++bool CADPCMDecoder::GetFileInfo(SMusicPatternFileInfo &FileInfo) 
+ {
+ 	FileInfo=m_FileInfo;
+ 	return true;
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline void CADPCMDecoder::GetMemoryUsage(class ICrySizer* pSizer) 
++void CADPCMDecoder::GetMemoryUsage(class ICrySizer* pSizer) 
+ {
+ 	if (!pSizer->Add(*this))
+ 		return;
+ }
+ 
+-inline int CADPCMDecoder::AdpcmDecode( int c, MsState& rState, int sample1, int sample2 )
++int CADPCMDecoder::AdpcmDecode( int c, MsState& rState, int sample1, int sample2 )
+ {    
+     // Compute next step value
+     int step( rState.step );
+@@ -161,7 +164,7 @@ void CADPCMDecoder::AdpcmBlockExpandI( int nCoef, const short* iCoef, const unsi
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline IMusicPatternDecoderInstance* CADPCMDecoder::CreateInstance()
++IMusicPatternDecoderInstance* CADPCMDecoder::CreateInstance()
+ {
+ 	return new CADPCMDecoderInstance(this);
+ }
+@@ -169,7 +172,7 @@ inline IMusicPatternDecoderInstance* CADPCMDecoder::CreateInstance()
+ //////////////////////////////////////////////////////////////////////////
+ /*** INSTANCE ***/
+ //////////////////////////////////////////////////////////////////////////
+-inline CADPCMDecoderInstance::CADPCMDecoderInstance(CADPCMDecoder *pDecoder) 
++CADPCMDecoderInstance::CADPCMDecoderInstance(CADPCMDecoder *pDecoder) 
+ 	: m_iFilePos(0), m_pFile(NULL),m_nPos(0), m_uiDataStartPos(0),m_uiNumSamples(0),m_sCoefs(7),m_psSamplePtr(NULL),
+ 	m_bInitialized(false), m_bCopyFromLastFrame(false),m_uiCurrentBlockSize(scuiBlockSize),m_uiCurrentSamplesPerBlock(scuiSamplesPerBlock)
+ {
+@@ -193,7 +196,7 @@ CADPCMDecoderInstance::~CADPCMDecoderInstance()
+ 	Close();//let the filehandle be released
+ }
+ 
+-inline void CADPCMDecoderInstance::Close()
++void CADPCMDecoderInstance::Close()
+ {
+ 	if (m_pFile)
+ 	{
+@@ -203,7 +206,7 @@ inline void CADPCMDecoderInstance::Close()
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline bool CADPCMDecoderInstance::Seek0(int nDelay)
++bool CADPCMDecoderInstance::Seek0(int nDelay)
+ {
+ 	m_nPos=-nDelay;	//new sample pos
+ 	m_bCopyFromLastFrame = false;
+@@ -214,13 +217,13 @@ inline bool CADPCMDecoderInstance::Seek0(int nDelay)
+ 	return true;
+ }
+ 
+-inline const unsigned int CADPCMDecoderInstance::Samples()
++const unsigned int CADPCMDecoderInstance::Samples()
+ {
+ 	return m_uiNumSamples;
+ }
+ 
+ //////////////////////////////////////////////////////////////////////////
+-inline int CADPCMDecoderInstance::GetPos()
++int CADPCMDecoderInstance::GetPos()
+ {
+ 	if (!m_pFile)
+ 		return -1;
+@@ -377,7 +380,7 @@ bool CADPCMDecoderInstance::GetPCMData(signed long *pDataOut, int nSamples, bool
+ }
+ 
+ // AdpcmReadBlock - Grab and decode complete block of samples
+-inline unsigned short CADPCMDecoderInstance::AdpcmReadBlock(short* pDest)
++unsigned short CADPCMDecoderInstance::AdpcmReadBlock(short* pDest)
+ {
+ 	//read block
+     unsigned short bytesRead( (unsigned short) m_pDecoder->m_pPak->FRead( m_aEncodedBlock, 1, m_uiCurrentBlockSize, m_pFile ) );
