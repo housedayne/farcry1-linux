@@ -485,6 +485,14 @@ Found running the engine under AddressSanitizer:
   (`XRENDERVK`) loads them too. The hardware scripts (D3D/Cg programs) stay
   off there; the D3D9 build is unchanged.
 
+## Plant materials in the Vulkan build (patch 0020)
+
+* `RenderDll/Common/Shaders/ShaderTemplate.cpp`: in the Vulkan build, a
+  material whose template is one of the plant templates (hardware scripts,
+  not loaded there) is marked `EF3_HASALPHATEST`, so the renderer cuts the
+  leaves out at alpha 128 as `Plants.csl` does; the warning about the missing
+  template is left out. The D3D9 build is unchanged.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

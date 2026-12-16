@@ -1,0 +1,20 @@
+diff --git a/RenderDll/Common/Shaders/ShaderTemplate.cpp b/RenderDll/Common/Shaders/ShaderTemplate.cpp
+index 5c38b12..79e7187 100644
+--- a/RenderDll/Common/Shaders/ShaderTemplate.cpp
++++ b/RenderDll/Common/Shaders/ShaderTemplate.cpp
+@@ -1417,6 +1417,15 @@ bool CShader::mfAddTemplate(SRenderShaderResources *Res, SShader *ef, int IdTemp
+   if (!eft || (eft->m_Flags & EF_NOTFOUND))
+   {
+     eft->Release();
++#ifdef XRENDERVK
++    // Linux port: the native Vulkan renderer does not load the hardware
++    // scripts the plant templates live in; keep what they do to the alpha
++    // (an alpha test at 128, Shaders/HWScripts/Techniques/Plants.csl) as a
++    // flag the renderer reads, and say nothing about the missing template.
++    if (strstr(name, "lants") || strstr(name, "LANTS"))
++      ef->m_Flags3 |= EF3_HASALPHATEST;
++    return false;
++#endif
+     Warning( 0,0,"Warning: CShader::mfAddTemplate: Couldn't find template shader '%s' for '%s'\n", name, ef->m_Name.c_str());
+     return false;
+   }

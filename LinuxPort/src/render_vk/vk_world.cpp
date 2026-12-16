@@ -15,6 +15,8 @@
 #include <string.h>
 #include <math.h>
 #include <algorithm>
+#include <map>
+#include <string>
 
 #include "CREOcLeaf.h"
 #include <ICryAnimation.h>
@@ -484,6 +486,10 @@ static STexPicVK *UsableTexture(STexPic *tp)
 
 static int g_LeafExit[16], g_TypeCount[64];
 #define LEAF_EXIT(n) do { g_LeafExit[n]++; return; } while (0)
+// FC_VK_DEBUG=2: every 300 frames, each material drawn with its texture and
+// draw mode, and how many times.
+static int g_DebugLevel = getenv("FC_VK_DEBUG") ? atoi(getenv("FC_VK_DEBUG")) : 0;
+static std::map<std::string, int> g_DrawLog;
 
 // A material texture, loaded on first use: Crytek's shader passes load the
 // material textures they refer to, and this renderer does not run those.
@@ -718,7 +724,18 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     at = 5;
     pc.params[1] = pRes->m_AlphaRef;
   }
+  // Plant materials: their templates (hardware scripts, not loaded here)
+  // alpha-test at 128; patch 0020 marks them.
+  if (!at && !blend && (pShader->m_Flags3 & EF3_HASALPHATEST))
+    at = 3;
   pc.params[0] = (float)at;
+  if (g_DebugLevel >= 2)
+  {
+    char key[384];
+    snprintf(key, sizeof(key), "%s | tex %s | vf%d prim%d texgen%d alpha%d blend%x", pShader->m_Name.c_str(),
+             tex->m_SearchName.c_str(), vf, (int)lb->m_nPrimetiveType, texGen ? 1 : 0, at, blend);
+    g_DrawLog[key]++;
+  }
   pc.params[2] = texGen ? 1.0f : 0.0f;
   pc.color[0] = pc.color[1] = pc.color[2] = pc.color[3] = 1.0f;
   memset(pc.texGenS, 0, sizeof(pc.texGenS));
@@ -832,6 +849,14 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
     for (int i = 0; i < 64; i++) if (g_TypeCount[i]) fprintf(stderr, " %d:%d", i, g_TypeCount[i]);
     fprintf(stderr, "\n");
   }
+  if (g_DebugLevel >= 2 && rl == 1 && (m_nFrame % 300) == 0)
+  {
+    fprintf(stderr, "VKDRAWS frame %d (%zu kinds):\n", m_nFrame, g_DrawLog.size());
+    for (auto &e : g_DrawLog)
+      fprintf(stderr, "  %6d  %s\n", e.second, e.first.c_str());
+  }
+  if (rl == 1 && (m_nFrame % 300) == 0)
+    g_DrawLog.clear();
   EF_RemovePolysFromScene();
   SRendItem::m_RecurseLevel--;
 }
