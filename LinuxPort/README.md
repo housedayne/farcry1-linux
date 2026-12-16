@@ -11,12 +11,12 @@ sound and video are next (see the roadmap below).
 ## Build
 
 Requirements: Linux x86-64, CMake 3.20+, GCC 9+ (tested with GCC 13 and
-16), SDL2, the Vulkan headers and loader, glslang, zlib, vkd3d 2.1+ and DXVK
+16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, vkd3d 2.1+ and DXVK
 Native's D3D9 library (`../scripts/build-dxvk.sh` builds it; needs meson and
 ninja).
 
 ```sh
-sudo pacman -S --needed cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib vkd3d meson ninja   # Arch, CachyOS
+sudo pacman -S --needed cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis vkd3d meson ninja   # Arch, CachyOS
 scripts/build-dxvk.sh ~/fc-deps/dxvk
 ```
 
@@ -101,8 +101,8 @@ renderer on DXVK (`xrenderd3d9.so`), `"Vulkan"` the new Vulkan renderer
 (`xrendervk.so`, menus only for now), `"NULL"` none. The client needs the whole installation, including
 `FCData/Textures.pak` and `Languages/` (fonts and menu text).
 
-What works at this stage: the menus, the console, mouse and keyboard, and
-3D levels (tested on `mp_cliffside`). No sound or video yet.
+What works at this stage: the menus, the console, mouse and keyboard, 3D
+levels (tested on `mp_cliffside`) and sound. No video yet.
 
 Console commands typed in the game console need a leading backslash
 (`\g_gametype FFA`, `\start_server mp_cliffside`); without it the line is
@@ -151,7 +151,7 @@ the game) work as usual.
 | farcry | yes | Client launcher (`src/launcher/`), replaces `FARCRY/Main.cpp`'s `WinMain` |
 | farcry_server | yes | Crytek's Linux dedicated-server `main()` |
 | CryAISystem | stand-in | 13 of its 21 source files are missing; a no-op AI module is built instead (see below) |
-| CrySoundSystem | stand-in | The real module links Crytek's closed `crysound` (FMOD 3) library. A silent `crysoundsystem.so` (`src/null_sound/`) is built instead until the OpenAL backend exists |
+| CrySoundSystem | yes | Crytek's module with our own `crysound` (the FMOD 3 API it linked) on SDL2 audio, `src/crysound/`. `-DFARCRY_SILENT_SOUND=ON` builds the silent stand-in instead |
 | XRenderOGL | not built | OpenGL renderer; not needed |
 
 "Builds" means it compiles and links, and `check_symbols.sh` finds no
@@ -196,7 +196,8 @@ have no AI characters. Single-player needs the real AI.
 * `src/common/` — test aids shared by the renderers.
 * `src/render_vk/` — the Vulkan renderer (see "Renderer design" below).
 * `src/null_ai/` — the stand-in AI module.
-* `src/null_sound/` — the silent stand-in sound module.
+* `src/crysound/` — the sound library CrySoundSystem links (FMOD 3 API, software mixer on SDL2).
+* `src/null_sound/` — the silent stand-in sound module (`FARCRY_SILENT_SOUND`).
 * `tests/` — `platform_tests`, `winbase_tests` and `dinput_tests`. They do not use `assert`,
   so they also check in Release builds. Both are clean under
   AddressSanitizer/UBSan and ThreadSanitizer.

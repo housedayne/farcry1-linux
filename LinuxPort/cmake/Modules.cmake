@@ -35,12 +35,17 @@ farcry_add_module(CryInput
   LIBS SDL2::SDL2
 )
 
-# Sound. Needs a new backend before it can build: CrySoundSystem links
-# Crytek's closed, Windows-only crysound library (FMOD 3), to be replaced by
-# OpenAL. Without it the client runs silently (CrySystem skips sound on Linux).
-option(FARCRY_BUILD_CLIENT_MODULES "Build CrySoundSystem (not yet ported)" OFF)
-if(FARCRY_BUILD_CLIENT_MODULES)
-  farcry_add_module(CrySoundSystem INCLUDES ${FARCRY_SOURCE_ROOT}/CrySoundSystem/OggVorbisInclude)
+# Sound: Crytek's CrySoundSystem with our own "crysound" library (the FMOD 3
+# API it linked, implemented as a software mixer on SDL2 audio; see
+# LinuxPort/src/crysound/). FARCRY_SILENT_SOUND builds the silent stand-in
+# (src/null_sound/) under the same name instead.
+option(FARCRY_SILENT_SOUND "Build the silent stand-in sound module instead of CrySoundSystem" OFF)
+if(NOT FARCRY_SILENT_SOUND)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(VORBISFILE REQUIRED IMPORTED_TARGET vorbisfile)
+  farcry_add_module(CrySoundSystem
+    EXTRA_SOURCES ${CMAKE_CURRENT_LIST_DIR}/../src/crysound/crysound.cpp
+    LIBS SDL2::SDL2 PkgConfig::VORBISFILE)
 endif()
 
 # Dedicated server: Crytek's Linux main() in FarCry_WinSV/FarCry_WinSV.cpp.
@@ -61,12 +66,15 @@ set_target_properties(CryAISystemNull PROPERTIES PREFIX "" OUTPUT_NAME cryaisyst
                       POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(CryAISystemNull PRIVATE farcry_engine_flags)
 
-# Silent stand-in for CrySoundSystem (closed FMOD 3 library); see
-# LinuxPort/src/null_sound/NullSoundSystem.cpp. Built as crysoundsystem.so.
+# Silent stand-in for CrySoundSystem; see
+# LinuxPort/src/null_sound/NullSoundSystem.cpp. Built as crysoundsystem.so
+# with FARCRY_SILENT_SOUND.
+if(FARCRY_SILENT_SOUND)
 add_library(CrySoundSystemNull MODULE ${CMAKE_CURRENT_LIST_DIR}/../src/null_sound/NullSoundSystem.cpp)
 set_target_properties(CrySoundSystemNull PROPERTIES PREFIX "" OUTPUT_NAME crysoundsystem SUFFIX ".so"
                       POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(CrySoundSystemNull PRIVATE farcry_engine_flags)
+endif()
 
 # Game client launcher (replaces FARCRY/Main.cpp's WinMain on Linux).
 # Install layout: <game folder>/bin64linux/farcry plus the modules.

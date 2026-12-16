@@ -14,8 +14,8 @@ the Far Cry source code or any game files. To use it you need:
   the retail game data and keeps it running headless.
 * The game client starts, shows the menus and **renders 3D levels** through
   Crytek's original Direct3D 9 renderer running on DXVK (Direct3D 9 on
-  Vulkan), with keyboard and mouse. Tested so far on the multiplayer map
-  `mp_cliffside`. No sound or video yet; single-player needs the AI (see
+  Vulkan), with keyboard, mouse and sound. Tested so far on the multiplayer map
+  `mp_cliffside`. No cutscene videos yet; single-player needs the AI (see
   Known blockers).
 
 **Plan:** first a faithful port, then modernisation (widescreen, high refresh
@@ -37,12 +37,12 @@ for module-by-module status and the full roadmap.
 ## Build
 
 Requirements: Linux x86-64, git, CMake 3.20+, GCC 9+ (tested with GCC 13 and
-16), SDL2, the Vulkan headers and loader, glslang, zlib, vkd3d 2.1+ (its HLSL
+16), SDL2, the Vulkan headers and loader, glslang, zlib, libvorbis, vkd3d 2.1+ (its HLSL
 shader compiler replaces Microsoft's and NVIDIA's) and, to build DXVK,
 meson and ninja:
 
 ```sh
-sudo pacman -S --needed git cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib vkd3d meson ninja   # Arch, CachyOS
+sudo pacman -S --needed git cmake gcc sdl2-compat vulkan-headers vulkan-icd-loader glslang zlib libvorbis vkd3d meson ninja   # Arch, CachyOS
 ```
 
 (On Arch-based systems `zlib` may already be provided by `zlib-ng-compat`;
@@ -125,12 +125,11 @@ The game type must be one the map supports (`mp_cliffside`: FFA or TDM).
   release, including its core. A stand-in AI module with no AI behaviour is
   built instead, which is enough for multiplayer maps; single-player needs
   the AI found or rebuilt.
-* **Shaders:** the game's shaders are compiled at run time by vkd3d. One
-  hand-written shader (`CGRCBump_ReflLight_Overlay`) is not supported yet.
-* **Audio and video** (the game runs silent for now, with a stand-in sound
-  module) use closed Windows libraries (Crytek's FMOD-based
-  sound library, Bink, DivX) and need new backends (OpenAL, open video
-  decoders).
+* **Shaders** come from the game's own `Shaders/Cache` (the original
+  compilers' output); shaders missing from it are compiled with vkd3d, whose
+  output can differ.
+* **Video** (Bink cutscenes) uses closed Windows libraries (Bink, DivX) and
+  needs a new backend (open video decoders). Cutscenes are skipped for now.
 
 ## License
 

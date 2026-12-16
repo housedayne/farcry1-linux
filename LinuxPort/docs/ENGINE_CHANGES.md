@@ -297,3 +297,29 @@ output is now used where it exists, and vkd3d only for shaders the cache lacks.
   check is skipped on Linux (copied files cannot carry the source's time and
   `SetFileTime` is a no-op); the compiler version line is still checked. The
   user cache folder is now `shaders-d3d9-2`.
+
+## Sound (patch 0008)
+
+Crytek's CrySoundSystem (sound effects, 3D sound, the music system and its
+OGG/ADPCM/PCM decoders) is complete in the source; only the closed `crysound`
+library it linked (FMOD 3 under another name) is missing. The port builds
+CrySoundSystem unchanged in substance and supplies `crysound` itself:
+`LinuxPort/src/crysound/crysound.cpp`, a software mixer on SDL2 audio that
+implements the 74 functions the module uses (FMOD 3.7 API as declared in
+`crysound64.h`): WAV (PCM, Microsoft ADPCM, IMA ADPCM) and Ogg Vorbis
+decoding, channels with volume, pan, frequency, loops and pause, FMOD 3's 3D
+distance model and panning, user streams for the music system (fed from a
+thread, outside the mixer's lock) and `CS_DSP_MixBuffers`. Its decoders give
+output identical to ffmpeg's on the game's files. EAX reverb and DirectX 8
+effects are accepted and ignored.
+
+Engine changes:
+
+* `CryCommon/ISound.h`, `CrySoundSystem/StdAfx.h`: Linux uses
+  `crysound64.h`, as 64-bit Windows did (pointer-sized callback data).
+* `CrySoundSystem/CrySoundSystem.cpp`: `CryModuleGetMemoryInfo` exported
+  with GCC's visibility attribute.
+* `CrySoundSystem/OGGDecoder.cpp`: the `__rdtsc` intrinsic instead of 32-bit
+  MSVC inline assembly.
+* `CrySoundSystem/Sound.cpp`: `CHECK_LOADED(SetLoopPoints, )` - the macro's
+  second (empty) argument, which MSVC accepted missing.

@@ -1,0 +1,73 @@
+diff --git a/CryCommon/ISound.h b/CryCommon/ISound.h
+index 1aaf526..ce61705 100644
+--- a/CryCommon/ISound.h
++++ b/CryCommon/ISound.h
+@@ -134,7 +134,7 @@ struct ISoundEventListener
+ 
+ //////////////////////////////////////////////////////////////////////////////////////////////
+ //crysound definitions
+-#ifdef WIN64
++#if defined(WIN64) || defined(LINUX)	// Linux port: the FMOD 3.7 API with pointer-sized handles
+ #include <crysound64.h>
+ #else
+ #include <crysound.h>
+diff --git a/CrySoundSystem/CrySoundSystem.cpp b/CrySoundSystem/CrySoundSystem.cpp
+index 2e6a548..fda5548 100644
+--- a/CrySoundSystem/CrySoundSystem.cpp
++++ b/CrySoundSystem/CrySoundSystem.cpp
+@@ -18,7 +18,11 @@ struct CryModuleMemoryInfo
+ 	//! Total number of memory allocations.
+ 	int num_allocations;
+ };
++#if defined(LINUX)
++extern "C" __attribute__((visibility("default"))) void CryModuleGetMemoryInfo( CryModuleMemoryInfo *pMemInfo )
++#else
+ extern "C" __declspec(dllexport) void CryModuleGetMemoryInfo( CryModuleMemoryInfo *pMemInfo )
++#endif
+ {
+ #if (defined CS_VERSION_372) || (defined CS_VERSION_361)
+   unsigned int nCurrentAlloced;
+diff --git a/CrySoundSystem/OGGDecoder.cpp b/CrySoundSystem/OGGDecoder.cpp
+index 71de37d..3794bba 100644
+--- a/CrySoundSystem/OGGDecoder.cpp
++++ b/CrySoundSystem/OGGDecoder.cpp
+@@ -20,9 +20,12 @@ COGGDecoder::~COGGDecoder()
+ 	Close();
+ }
+ 
++#if defined(LINUX)
++#include <x86intrin.h>
++#endif
+ void getTicks(int64* pnTime)
+ {
+-#ifdef WIN64
++#if defined(WIN64) || defined(LINUX)	// Linux port: the compiler intrinsic instead of 32-bit MSVC assembly
+ 	*pnTime = __rdtsc();
+ #else
+ 	__asm {
+diff --git a/CrySoundSystem/Sound.cpp b/CrySoundSystem/Sound.cpp
+index 888a4d9..4722ceb 100644
+--- a/CrySoundSystem/Sound.cpp
++++ b/CrySoundSystem/Sound.cpp
+@@ -922,7 +922,7 @@ void CSound::SetPitch(int nValue)
+ //////////////////////////////////////////////////////////////////////
+ void CSound::SetLoopPoints(const int iLoopStart, const int iLoopEnd)
+ {
+-	CHECK_LOADED(SetLoopPoints);
++	CHECK_LOADED(SetLoopPoints, );	// Linux port: empty argument for the void function (MSVC accepted it missing)
+ 	if (m_pSound->GetSample())
+ 	{
+ 		GUARD_HEAP;
+diff --git a/CrySoundSystem/StdAfx.h b/CrySoundSystem/StdAfx.h
+index 02ec0b7..0415877 100644
+--- a/CrySoundSystem/StdAfx.h
++++ b/CrySoundSystem/StdAfx.h
+@@ -43,7 +43,7 @@
+ #include <IConsole.h>
+ #include <ISound.h>
+ #include <ISystem.h>
+-#ifdef WIN64
++#if defined(WIN64) || defined(LINUX)	// Linux port: the FMOD 3.7 API with pointer-sized handles
+ #include <crysound64.h>
+ #else
+ #include <crysound.h>
