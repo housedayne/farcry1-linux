@@ -1,0 +1,171 @@
+diff --git a/Cry3DEngine/3DEngineRender.cpp b/Cry3DEngine/3DEngineRender.cpp
+index a71786f..6644520 100644
+--- a/Cry3DEngine/3DEngineRender.cpp
++++ b/Cry3DEngine/3DEngineRender.cpp
+@@ -71,6 +71,30 @@ void C3DEngine::Draw()
+ 
+ 	m_pObjManager->m_fMaxViewDistanceScale = 1.f;
+ 
++	// Linux port: e_view_dist_scale and e_fog_dist_scale. The level, its
++	// scripts and fog volumes keep setting and reading the unscaled distances;
++	// they are scaled only while the frame is drawn. Objects keep their view
++	// distances in their sectors, so a change of scale re-sorts them, as
++	// loading a level does.
++	const float fViewScale = GetCVars()->ViewDistScale(), fFogScale = GetCVars()->FogDistScale();
++	static float s_fSortedViewScale = 1.0f;
++	if (fViewScale != s_fSortedViewScale)
++	{
++		s_fSortedViewScale = fViewScale;
++		if (m_pTerrain)
++			m_pTerrain->SortStaticInstancesBySize();
++		if (m_pVisAreaManager)
++			m_pVisAreaManager->SortStaticInstancesBySize();
++	}
++	struct SScaledDistances
++	{
++		float &v, &fn, &ff; float v0, fn0, ff0;
++		SScaledDistances(float &view, float &fogNear, float &fogFar, float sv, float sf)
++			: v(view), fn(fogNear), ff(fogFar), v0(view), fn0(fogNear), ff0(fogFar)
++		{ v *= sv; fn *= sf; ff *= sf; }
++		~SScaledDistances() { v = v0; fn = fn0; ff = ff0; }
++	} scaled(m_fMaxViewDist, m_fFogNearDist, m_fFogFarDist, fViewScale, fFogScale);
++
+ 	if (GetSystem()->IsDedicated())
+ 		RenderScene(0);
+ 	 else
+diff --git a/Cry3DEngine/3dEngine.cpp b/Cry3DEngine/3dEngine.cpp
+index d322192..44c7fd0 100644
+--- a/Cry3DEngine/3dEngine.cpp
++++ b/Cry3DEngine/3dEngine.cpp
+@@ -450,8 +450,8 @@ void C3DEngine::SetCamera(const CCamera &cam, bool bToTheScreen)
+       m_fMaxViewDist = DEFAULT_ZMAX;
+     }
+   }
+-  else if(GetViewCamera().GetZMax()>m_fMaxViewDist)
+-    GetViewCamera().SetZMax(m_fMaxViewDist);
++  else if(GetViewCamera().GetZMax()>m_fMaxViewDist*GetCVars()->ViewDistScale())
++    GetViewCamera().SetZMax(m_fMaxViewDist*GetCVars()->ViewDistScale());	// Linux port: e_view_dist_scale
+ 											/*
+ 	Vec3d vPosTest(106,120,0);
+   vPosTest.z = GetWaterLevel(&vPosTest);
+@@ -2428,12 +2428,12 @@ void C3DEngine::RecompileBeaches()
+ 
+ float C3DEngine::GetObjectsLODRatio()
+ {
+-	return GetCVars()->e_obj_lod_ratio;
++	return GetCVars()->e_obj_lod_ratio*GetCVars()->ViewDistScale();	// Linux port: e_view_dist_scale
+ }
+ 
+ float C3DEngine::GetObjectsViewDistRatio()
+ {
+-	return GetCVars()->e_obj_view_dist_ratio;
++	return GetCVars()->e_obj_view_dist_ratio*GetCVars()->ViewDistScale();	// Linux port: e_view_dist_scale
+ }
+ 
+ float C3DEngine::GetObjectsMinViewDist()
+diff --git a/Cry3DEngine/Brush.cpp b/Cry3DEngine/Brush.cpp
+index a34d237..3251867 100644
+--- a/Cry3DEngine/Brush.cpp
++++ b/Cry3DEngine/Brush.cpp
+@@ -159,7 +159,7 @@ bool CBrush::DrawEntity(const struct SRendParams & _EntDrawParams)
+ 	if (m_dwRndFlags & ERF_USELIGHTMAPS)
+ 		nLod = 0; // disable since low lods has no lmaps calculated
+ 	else // lod depends on distance and size
+-		nLod = max(0,(int)(rParms.fDistance*GetLodRatioNormilized()/(GetCVars()->e_obj_lod_ratio*GetRenderRadius())));
++		nLod = max(0,(int)(rParms.fDistance*GetLodRatioNormilized()/(GetCVars()->e_obj_lod_ratio*GetCVars()->ViewDistScale()*GetRenderRadius())));
+ 
+ 
+ 	// enable lightmaps if alowed
+@@ -1375,7 +1375,7 @@ int CBrush::DestroyPhysicalEntityCallback(IPhysicalEntity *pent)
+ float CBrush::GetMaxViewDist()
+ {
+   return max(GetCVars()->e_obj_min_view_dist, 
+-		m_fWSRadius*GetCVars()->e_obj_view_dist_ratio*GetViewDistRatioNormilized());
++		m_fWSRadius*GetCVars()->e_obj_view_dist_ratio*GetCVars()->ViewDistScale()*GetViewDistRatioNormilized());
+ }
+ 
+ void CBrush::Serialize(bool bSave, ICryPak * pPak, FILE * f)
+diff --git a/Cry3DEngine/LightMan.cpp b/Cry3DEngine/LightMan.cpp
+index ea84305..4121c1c 100644
+--- a/Cry3DEngine/LightMan.cpp
++++ b/Cry3DEngine/LightMan.cpp
+@@ -309,7 +309,7 @@ float CLightEntity::GetRenderRadius(void) const
+ 
+ float CLightEntity::GetMaxViewDist()
+ {
+-	return GetRenderRadius()*GetCVars()->e_obj_view_dist_ratio*GetViewDistRatioNormilized();
++	return GetRenderRadius()*GetCVars()->e_obj_view_dist_ratio*GetCVars()->ViewDistScale()*GetViewDistRatioNormilized();
+ }
+ 
+ CLightEntity::CLightEntity()
+diff --git a/Cry3DEngine/Vegetation.cpp b/Cry3DEngine/Vegetation.cpp
+index 05205ee..8247f4c 100644
+--- a/Cry3DEngine/Vegetation.cpp
++++ b/Cry3DEngine/Vegetation.cpp
+@@ -120,7 +120,7 @@ bool CStatObjInst::DrawEntity(const struct SRendParams & _EntDrawParams)
+   if(m_nStatObjNumPerFrame%10000==0)
+   GetLog()->Log("m_nStatObjNumPerFrame = %.4f",fAverageSpriteDistRatio/m_nStatObjNumPerFrame);
+   */
+-  near_far_dist *= GetCVars()->e_vegetation_sprites_distance_ratio;
++  near_far_dist *= GetCVars()->e_vegetation_sprites_distance_ratio*GetCVars()->ViewDistScale();
+ 
+ 	int nDynMask = _EntDrawParams.nDLightMask;
+ 
+@@ -344,7 +344,7 @@ bool CStatObjInst::DrawEntity(const struct SRendParams & _EntDrawParams)
+ 		rParms.dwFObjFlags |= (_EntDrawParams.dwFObjFlags & ~FOB_TRANS_MASK);
+ 
+     // calculate lod and render the object
+-		int nLod = max(0,(int)(fDistance*GetLodRatioNormilized()/(GetCVars()->e_obj_lod_ratio*GetRenderRadius())));
++		int nLod = max(0,(int)(fDistance*GetLodRatioNormilized()/(GetCVars()->e_obj_lod_ratio*GetCVars()->ViewDistScale()*GetRenderRadius())));
+     pBody->Render( rParms, Vec3(zero), nLod );//int(fDistance/near_far_dist*pBody->m_nLoadedLodsNum*pBody->m_nLoadedLodsNum) );
+ 
+     /*{ // speed test, render tree directly without shader pipeline - no speed difference
+@@ -447,7 +447,7 @@ CStatObj* CStatObjInst::GetStatObj() const
+ float CStatObjInst::GetMaxViewDist()
+ {
+   if (GetStatObj())
+-		return max(GetCVars()->e_obj_min_view_dist, GetStatObj()->GetRadius()*m_fScale*GetCVars()->e_obj_view_dist_ratio*GetViewDistRatioNormilized());
++		return max(GetCVars()->e_obj_min_view_dist, GetStatObj()->GetRadius()*m_fScale*GetCVars()->e_obj_view_dist_ratio*GetCVars()->ViewDistScale()*GetViewDistRatioNormilized());
+ 	
+ 	return 0;
+ }
+diff --git a/Cry3DEngine/cvars.cpp b/Cry3DEngine/cvars.cpp
+index c6fd8f4..8933fc7 100644
+--- a/Cry3DEngine/cvars.cpp
++++ b/Cry3DEngine/cvars.cpp
+@@ -162,6 +162,9 @@ void CVars::Init()
+   INIT_CVAR_SER__(e_vegetation_sprites_distance_ratio, 1.0f, "Allows changing distance on what vegetation switch into sprite");
+ 	INIT_CVAR_SER__(e_obj_lod_ratio,				10.0f, "LOD for vegetation, brushes and entities");
+ 	INIT_CVAR_CHEAT(e_obj_view_dist_ratio,  55.0f, "View distance for vegetation, brushes and entities");
++	INIT_CVAR_SER__(e_view_dist_scale, 1.0f, "Linux port: render distance. Multiplies the level's view distance and how far\n"
++		"objects, vegetation and model detail reach. 1 = original, 2 = twice as far (1..8)");
++	INIT_CVAR_SER__(e_fog_dist_scale, 1.0f, "Linux port: multiplies the level's fog distances; 1 = as the level designers set it (1..8)");
+ 	INIT_CVAR_CHEAT(e_dynamic_ambient_ratio, 1.0f, "Controls how object ambient level dependinds from surrounding lights");
+ 	INIT_CVAR_PUBL_(e_detail_texture_min_fov,0.55f,"If FOV is less - alternative version of terrain detail texturing will be used");
+ 	INIT_CVAR_SER_R_NET(e_vegetation_min_size,	 0.0f, "Minimal size of static object, smaller objects will be not rendered");
+diff --git a/Cry3DEngine/cvars.h b/Cry3DEngine/cvars.h
+index 38f5987..03488a4 100644
+--- a/Cry3DEngine/cvars.h
++++ b/Cry3DEngine/cvars.h
+@@ -19,6 +19,12 @@
+ // console variables
+ struct CVars : public Cry3DEngineBase
+ {
++	// Linux port: e_view_dist_scale, clamped. Multiplies the level's view
++	// distance (far clip), how far objects and vegetation are drawn, where
++	// vegetation turns into sprites and where models switch LOD.
++	float ViewDistScale() const { return e_view_dist_scale < 1.0f ? 1.0f : (e_view_dist_scale > 8.0f ? 8.0f : e_view_dist_scale); }
++	float FogDistScale() const { return e_fog_dist_scale < 1.0f ? 1.0f : (e_fog_dist_scale > 8.0f ? 8.0f : e_fog_dist_scale); }
++
+   CVars() 
+   { Init(); }
+ 
+@@ -149,6 +155,8 @@ struct CVars : public Cry3DEngineBase
+     e_vegetation_sprites_distance_ratio,
+ 		e_obj_lod_ratio,
+ 		e_obj_view_dist_ratio,
++		e_view_dist_scale,	// Linux port: render distance (see ViewDistScale)
++		e_fog_dist_scale,		// Linux port: fog distance
+ 		e_dynamic_ambient_ratio,
+ 		e_detail_texture_min_fov,
+ 		e_terrain_occlusion_culling_precision,

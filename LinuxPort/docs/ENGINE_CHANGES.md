@@ -423,6 +423,30 @@ The rest needed nothing: the game clock reads a nanosecond counter
 millisecond clock, and fullscreen already picks the highest refresh rate at
 the chosen resolution.
 
+## Render distance (patch 0015)
+
+Two settings in `Cry3DEngine/cvars.*`, each clamped to 1..8 by
+`CVars::ViewDistScale()`/`FogDistScale()`:
+
+* `e_view_dist_scale` multiplies how far objects, vegetation and lights are
+  drawn (`GetMaxViewDist` in `Vegetation.cpp`, `Brush.cpp`, `LightMan.cpp`;
+  entities through `C3DEngine::GetObjectsViewDistRatio`), where vegetation
+  turns into sprites (`Vegetation.cpp`), the LOD distances (`Vegetation.cpp`,
+  `Brush.cpp`, `GetObjectsLODRatio`), and the level's view distance: the
+  camera's far plane (`C3DEngine::SetCamera`) and, while a frame is drawn,
+  `m_fMaxViewDist`.
+* `e_fog_dist_scale` multiplies the fog's start and end while a frame is
+  drawn.
+
+The level, its scripts and fog volumes keep setting and reading the
+unscaled distances (`SetMaxViewDistance`, `SetFogEnd`, ...); `C3DEngine::Draw`
+scales them for `RenderScene` and restores them afterwards, so nothing is
+scaled twice. Sectors keep their objects sorted by view distance, so a
+change of scale re-sorts them (`SortStaticInstancesBySize`), as loading a
+level does. Scales below 1 crashed in the D3D9 render pipeline (a render
+element freed while still queued, apparently when sectors beyond a shorter
+view distance are unloaded), so they are not allowed.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among

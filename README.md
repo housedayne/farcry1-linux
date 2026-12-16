@@ -123,6 +123,16 @@ the highest refresh rate the screen offers at that resolution.
 | `r_VSync` | `0` | `1` waits for the screen's refresh: no tearing, frame rate at most the refresh rate. Works windowed and fullscreen, and can be switched while playing. (The original ignored it.) |
 | `sys_MaxFPS` | `0` | Caps the frame rate (e.g. `144`); `0` is no cap. Useful without `r_VSync`. |
 
+### Render distance
+
+| Setting | Default | |
+|---|---|---|
+| `e_view_dist_scale` | `1` | Render distance, 1-8 (1 = original). Multiplies the level's view distance and how far objects, vegetation (before it turns into flat sprites) and full model detail reach. Can be changed while playing; `2`-`3` removes most pop-in. |
+| `e_fog_dist_scale` | `1` | Pushes the level's fog back, 1-8. Fog sets each level's mood, so it is separate and left as designed by default. |
+
+The game's own *Very High* settings (`e_obj_view_dist_ratio 150`,
+`e_vegetation_sprites_distance_ratio 3`) stay the base these multiply.
+
 ## Running the dedicated server
 
 ```sh
