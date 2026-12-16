@@ -1,0 +1,17 @@
+diff --git a/CryGame/GameRadar.cpp b/CryGame/GameRadar.cpp
+index 89ddee1..432304e 100644
+--- a/CryGame/GameRadar.cpp
++++ b/CryGame/GameRadar.cpp
+@@ -107,7 +107,11 @@ void CXGame::DrawRadar(float x, float y, float w, float h, float fRange, INT_PTR
+   m_pRenderer->GetViewport(&iPx, &iPy, &iW, &iH);
+ 
+   // used to scale y coordinates correctly acoording to aspect ratio
+-  float fScaleY=((float)iW/(float)iH)*0.75f;
++  // Linux port: the horizontal over the vertical 2D scale, which was
++  // (iW/iH)*0.75 while the HUD was stretched to the screen; with
++  // r_WidescreenHUD it keeps its shape and this is 1 (a squashed radar
++  // otherwise turns its frame with the compass).
++  float fScaleY=m_pRenderer->ScaleCoordX(1.0f)/m_pRenderer->ScaleCoordY(1.0f);
+   
+   // get radar mask data
+   float fMaskPosX=fMapCenter.x-0.5f*186.0f;

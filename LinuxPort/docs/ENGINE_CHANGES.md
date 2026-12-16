@@ -447,6 +447,16 @@ level does. Scales below 1 crashed in the D3D9 render pipeline (a render
 element freed while still queued, apparently when sectors beyond a shorter
 view distance are unloaded), so they are not allowed.
 
+## Radar on wide screens (patch 0016)
+
+* `CryGame/GameRadar.cpp`: the radar made its square images taller by
+  `(width/height)*0.75` to undo the HUD's horizontal stretch. With
+  `r_WidescreenHUD` the HUD is no longer stretched, so the radar came out
+  tall and its compass, which turns with the player's heading, turned a
+  visibly non-round frame with it. The factor is now the renderer's own
+  horizontal over vertical 2D scale: unchanged when the HUD is stretched,
+  1 when it is not.
+
 ## The AI (patches/ai/, optional)
 
 The source release lacks 29 of CryAISystem's 50 files, the AI's core among
