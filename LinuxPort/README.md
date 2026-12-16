@@ -182,7 +182,7 @@ the game) work as usual.
 | XRenderNULL | yes | No JPEG export in 64-bit builds (as on Windows x64) |
 | XRenderD3D9 | yes | Crytek's D3D9 renderer on DXVK Native; shaders compiled by vkd3d (`src/d3dx9/`), window on SDL2. The default |
 | XRenderVK | yes, 2D | New Vulkan renderer (`src/render_vk/`) for the modernisation stage: menus, fonts, textures |
-| CryInput | yes | DirectInput 8 provided on SDL2 (`src/input_sdl/`); no gamepad yet |
+| CryInput | yes | DirectInput 8 provided on SDL2 (`src/input_sdl/`), with gamepads |
 | farcry | yes | Client launcher (`src/launcher/`), replaces `FARCRY/Main.cpp`'s `WinMain` |
 | farcry_server | yes | Crytek's Linux dedicated-server `main()` |
 | CryAISystem | stand-in | 13 of its 21 source files are missing; a no-op AI module is built instead (see below) |
