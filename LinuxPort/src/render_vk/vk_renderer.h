@@ -160,6 +160,7 @@ public:
   virtual void SetFogColor(float *color);
   void SkinObject(class CREOcLeaf *re, CCObject *obj);
   void DrawSky(class CRESky *re, SShader *ef);
+  void DrawClientPoly(class CREClientPoly *re, SShader *ef, SRenderShaderResources *pRes, CCObject *obj);
   STexPicVK *NamedTexture(const char *name, SShader *pShader);
   // The 3D engine's coverage buffer (occlusion culling) projects bounding
   // boxes with these; the NULL renderer leaves them unset, which hid brushes.

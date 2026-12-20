@@ -21,6 +21,7 @@
 #include "CREOcLeaf.h"
 #include <ICryAnimation.h>
 #include <CRESky.h>
+#include "../../../RenderDll/Common/RendElements/CREClientPoly.h"
 #include <I3DEngine.h>
 #include "mesh_vert.h"
 #include "mesh_frag.h"
@@ -921,6 +922,72 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
 
 
 // ---------------------------------------------------------------------------
+// Client polygons: particles, decals, muzzle flashes and other small polygons
+// the game hands over in world space (CREClientPoly::mfPrepare copies them
+// as they are), drawn with the shader's first pass: its texture and blend.
+
+void CVKRenderer::DrawClientPoly(CREClientPoly *re, SShader *ef, SRenderShaderResources *pRes, CCObject *obj)
+{
+  if (re->mNumVerts < 3 || re->mNumIndices < 3 || !ef)
+    return;
+  SShaderPass *pass = FirstPass(ef);
+  int st = pass ? (int)pass->m_RenderState : GS_DEPTHWRITE;
+  // Particle sprites carry their blend state and texture on the object
+  // (CObjManager::AddPolygonToRenderer: m_RenderState, m_NumCM).
+  STexPicVK *tex = nullptr;
+  if (obj && obj->m_RenderState)
+    st = (int)obj->m_RenderState;
+  if (obj && obj->m_NumCM > 0)
+    tex = UsableTexture(m_TexMan->GetByID(obj->m_NumCM));
+  if (st & GS_NOCOLMASK)
+    return;
+  if (!tex)
+    tex = ResTexture(pRes, EFTT_DIFFUSE, ef);
+  if (!tex && pass && pass->m_TUnits.Num())
+  {
+    STexPic *tp = pass->m_TUnits[0].m_TexPic;
+    if (!tp && pass->m_TUnits[0].m_AnimInfo && pass->m_TUnits[0].m_AnimInfo->m_TexPics.Num())
+      tp = pass->m_TUnits[0].m_AnimInfo->m_TexPics[0];
+    tex = UsableTexture(tp);
+  }
+  if (!tex)
+    tex = White3D();
+  if (!tex)
+    return;
+
+  struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F v[MAX_CLIENTPOLY_VERTS];
+  ushort idx[(MAX_CLIENTPOLY_VERTS - 2) * 3];
+  const int nv = min((int)re->mNumVerts, (int)MAX_CLIENTPOLY_VERTS);
+  const int ni = min((int)re->mNumIndices, (int)((MAX_CLIENTPOLY_VERTS - 2) * 3));
+  for (int i = 0; i < nv; i++)
+  {
+    v[i].xyz = re->mVerts[i].vert;
+    v[i].color = re->mVerts[i].color;
+    v[i].st[0] = re->mVerts[i].dTC[0];
+    v[i].st[1] = re->mVerts[i].dTC[1];
+  }
+  for (int i = 0; i < ni; i++)
+    idx[i] = re->mIndices[i] < nv ? re->mIndices[i] : 0;
+
+  const bool bNearest = obj && (obj->m_ObjFlags & FOB_NEAREST);
+  const Mat4 &vpm = bNearest ? m_ViewProjNear : m_ViewProj3D;
+  const Mat4 mvp = obj ? FromMatrix44(obj->m_Matrix) * vpm : vpm;
+
+  const int prevState = m_CurState, prevCull = m_CullMode;
+  STexPicVK *prevTex = m_pCurTex;
+  const bool prevTMU = m_bTMUEnabled;
+  m_CurState = st;
+  m_CullMode = R_CULL_DISABLE;
+  m_pCurTex = tex;
+  m_bTMUEnabled = true;
+  Draw(v, nv, idx, ni, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, mvp, 0);
+  m_CurState = prevState;
+  m_CullMode = prevCull;
+  m_pCurTex = prevTex;
+  m_bTMUEnabled = prevTMU;
+}
+
+// ---------------------------------------------------------------------------
 // Sky: the sky box faces around the camera, as CRESky::mfDraw does (pass 0),
 // with no depth test; the sides reach below the horizon by an amount that
 // follows the camera's height above the water.
@@ -1014,6 +1081,10 @@ void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
     case eDATA_OcLeaf:
       DrawLeaf((CREOcLeaf *)re, pShader, pRes, obj);
       break;
+    case eDATA_ClientPoly:
+      DrawClientPoly((CREClientPoly *)re, pShader, pRes, obj);
+      m_n3DDrawn++;
+      break;
     case eDATA_Sky:
       DrawSky((CRESky *)re, pShader);
       m_n3DDrawn++;
@@ -1033,6 +1104,10 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
   {
     GeomReclaim();
     m_n3DItems = m_n3DDrawn = 0;
+    // Particles, decals and other polygons the game hands over during the
+    // frame become render items here, as in the D3D9 pipeline.
+    EF_UpdateSplashes(m_RP.m_RealTime);
+    EF_AddClientPolys3D();
     static const int order[] = {EFSLIST_PREPROCESS_ID, EFSLIST_STENCIL_ID, EFSLIST_GENERAL_ID,
                                 EFSLIST_UNSORTED_ID, EFSLIST_DISTSORT_ID, EFSLIST_LAST_ID};
     for (int list : order)

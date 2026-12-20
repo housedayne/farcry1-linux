@@ -318,10 +318,16 @@ fills every frame) and draws those lists with its own shaders.
   that (patch 0019), but not the D3D/Cg hardware scripts. Foliage is cut out
   by the material's alpha reference, or at alpha 128 for the plant
   templates (patch 0020).
+* Sky box, water (sea surface, beach foam, sea floor) after the simplest
+  techniques of the water shaders, linear distance fog from the engine's fog
+  settings, and particles, decals and muzzle flashes (the polygons the game
+  hands over during the frame). The first-person weapon is drawn with its
+  own camera and depth range, as in D3D9.
 * Stages: 1 textured models (done); 2 terrain and the level's architecture
   (done; detail layers on the terrain come with lighting); 3 lighting
   (lightmaps, sun, dynamic lights, normal maps); 4 water, sky, particles,
-  fog; 5 shadows and post effects; then the upgrades.
+  fog (done in a first form; clouds, moving waves and far tree sprites still
+  to come); 5 shadows and post effects; then the upgrades.
 
 `FC_VK_DEBUG=1` prints per-frame counts of render items and draws;
 `FC_VK_DEBUG=2` also lists, every 300 frames, each material drawn with its
