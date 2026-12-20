@@ -252,6 +252,13 @@ VkSampler CVKRenderer::GetSampler(int flags)
   si.addressModeU = si.addressModeV = si.addressModeW = am;
   si.minLod = 0.0f;
   si.maxLod = (flags & VKS_NOMIPS) ? 0.0f : VK_LOD_CLAMP_NONE;
+  // anisotropic filtering for mipmapped textures: keeps ground and walls seen
+  // at a slant sharp
+  if (!(flags & (VKS_NOMIPS | VKS_POINT)) && m_MaxAniso > 1.0f)
+  {
+    si.anisotropyEnable = VK_TRUE;
+    si.maxAnisotropy = m_MaxAniso < 16.0f ? m_MaxAniso : 16.0f;
+  }
   VkSampler s = VK_NULL_HANDLE;
   vkCreateSampler(m_Device, &si, nullptr, &s);
   m_Samplers[flags] = s;

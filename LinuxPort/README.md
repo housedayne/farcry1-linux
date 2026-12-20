@@ -330,7 +330,7 @@ fills every frame) and draws those lists with its own shaders.
   has one), terrain detail layers. Sun shadows from one shadow map that
   follows the camera (vegetation, characters and vehicles cast;
   e_shadow_maps 0 turns them off). Distant trees stay models out to about the
-  fog distance (e_vegetation_sprites_distance_ratio 8). Screen effects:
+  fog distance (e_vegetation_sprites_distance_ratio 3). Screen effects:
   CryVision, flash bang, colour transfer, fades. r_FSAA 1 smooths edges with
   a post pass (the HUD stays sharp).
 * Stages: 1 models, 2 terrain and architecture, 3 lighting, 4 sky, water,

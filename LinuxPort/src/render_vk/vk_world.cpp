@@ -593,6 +593,9 @@ static int g_LeafExit[16], g_TypeCount[64];
 // draw mode, and how many times.
 static int g_DebugLevel = getenv("FC_VK_DEBUG") ? atoi(getenv("FC_VK_DEBUG")) : 0;
 static std::map<std::string, int> g_DrawLog;
+// sun shadow map size and the half width of the area it covers, metres
+static const int SHADOW_SIZE = 2048;
+static const float SHADOW_RANGE = 90.0f;
 // Lightmap brightness: 1 matches the D3D9 renderer (compared side by side);
 // FC_VK_LMSCALE overrides it.
 static float g_LightmapScale = getenv("FC_VK_LMSCALE") ? (float)atof(getenv("FC_VK_LMSCALE")) : 1.0f;
@@ -631,8 +634,6 @@ STexPicVK *CVKRenderer::ResTexture(SRenderShaderResources *pRes, int slot, SShad
 // the mesh shader darkens what it hides from the sun. e_shadow_maps 0 turns
 // it off, as it does the D3D9 renderer's object shadows.
 
-static const int SHADOW_SIZE = 2048;
-static const float SHADOW_RANGE = 90.0f;   // half width of the covered area, metres
 
 static bool CreateDepthImage(CVKRenderer *r, VkDevice dev, int size, VkImage &img, VkDeviceMemory &mem, VkImageView &view,
                              uint32_t (CVKRenderer::*findType)(uint32_t, VkMemoryPropertyFlags))
@@ -1042,6 +1043,7 @@ bool CVKRenderer::UploadFrameData()
   int n = 0;
   for (int i = 0; i < 32; i++)
     m_FrameLightIndex[i] = -1;
+  m_FrameSunSlot = -1;
   TArray<CDLight *> &lights = m_RP.m_DLights[SRendItem::m_RecurseLevel];
   for (int i = 0; i < lights.Num() && i < 32; i++)
   {
@@ -1049,6 +1051,8 @@ bool CVKRenderer::UploadFrameData()
     if (!l || (l->m_Flags & DLF_FAKE))
       continue;
     m_FrameLightIndex[i] = n;
+    if (l->m_Flags & DLF_SUN)
+      m_FrameSunSlot = n;
     if ((l->m_Flags & (DLF_SUN | DLF_DIRECTIONAL)) || l->m_fRadius <= 0.0f)
     {
       Vec3d d = l->m_Origin - cam;
@@ -1351,6 +1355,11 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     if (water || bTerrain || bLayer || lightMode == 2 || blend || !obj || (obj->m_ObjFlags & FOB_NEAREST) ||
         (obj->m_nLMId > 0))
       return;
+    // only casters around the shadowed area (it reaches SHADOW_RANGE each way)
+    const Vec3d cam = GetCamera().GetPos();
+    float dx = obj->m_Matrix(3, 0) - cam.x, dy = obj->m_Matrix(3, 1) - cam.y;
+    if (dx * dx + dy * dy > (SHADOW_RANGE * 1.4f) * (SHADOW_RANGE * 1.4f))
+      return;
   }
   VkPipeline pipe = m_bShadowPass ? GetMeshPipeline(vf, 0, 0, lmStride, bTangents, true)
                                   : GetMeshPipeline(vf, blend, cmask, lmStride, bTangents);
@@ -1513,6 +1522,10 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
       for (int i = 0; i < 32; i++)
         if ((obj->m_DynLMMask & (1u << i)) && m_FrameLightIndex[i] >= 0)
           mask |= 1u << m_FrameLightIndex[i];
+    // the sun lights every lit object: vegetation and others leave it out of
+    // their mask because the D3D9 path adds it separately
+    if (lightMode == 1 && m_FrameSunSlot >= 0)
+      mask |= 1u << m_FrameSunSlot;
     pc.light[1] = (float)mask;   // exact below 2^24; the shader reads it back as an integer
     if (mask >= (1u << 24))
       pc.light[1] = (float)(mask & 0xffffff);
@@ -1994,8 +2007,8 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
         s_bSpriteRatioSet = true;
         if (cv->GetFVal() == 1.0f)
         {
-          cv->Set(8.0f);
-          iLog->Log("Vulkan renderer: e_vegetation_sprites_distance_ratio 8 (trees stay models in the distance)");
+          cv->Set(3.0f);
+          iLog->Log("Vulkan renderer: e_vegetation_sprites_distance_ratio 3 (trees stay models further out)");
         }
       }
     }

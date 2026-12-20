@@ -335,6 +335,7 @@ private:
   VkBuffer m_FrameUBOBuf = VK_NULL_HANDLE;
   VkDeviceSize m_FrameUBOOff = 0;
   int m_FrameLightIndex[32];   // engine light slot -> UBO slot, -1: none
+  int m_FrameSunSlot = -1;     // UBO slot of the sun
   bool UploadFrameData();
   // Sun shadows: one depth map following the camera (vk_world.cpp)
   VkImage m_ShadowImg = VK_NULL_HANDLE, m_ShadowDummyImg = VK_NULL_HANDLE;
