@@ -1518,7 +1518,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   pc.light[0] = (float)lightMode;
   {
     uint32_t mask = 0;
-    if (lightMode == 1 && obj)
+    if ((lightMode == 1 || lightMode == 2) && obj)
       for (int i = 0; i < 32; i++)
         if ((obj->m_DynLMMask & (1u << i)) && m_FrameLightIndex[i] >= 0)
           mask |= 1u << m_FrameLightIndex[i];

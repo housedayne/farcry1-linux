@@ -42,9 +42,9 @@ float g_SunVis = 1.0;
 
 // Ambient plus the lights in the object's mask: directional lights (the sun)
 // by the angle of the surface, point lights also fading out to their radius.
-vec3 Lighting(vec3 n)
+vec3 Lighting(vec3 n, bool withAmbient, bool withSun)
 {
-  vec3 sum = pc.ambient.rgb;
+  vec3 sum = withAmbient ? pc.ambient.rgb : vec3(0.0);
   uint mask = uint(pc.light.y);
   for (int i = 0; i < 32 && mask != 0u; i++, mask >>= 1)
   {
@@ -55,6 +55,8 @@ vec3 Lighting(vec3 n)
     float att = 1.0;
     if (lp.w <= 0.0)
     {
+      if (!withSun)
+        continue;
       l = lp.xyz;
       att = g_SunVis;
     }
@@ -95,7 +97,17 @@ void main()
   if (receives)
     g_SunVis = SunVisibility();
   if (lightMode == 2)
-    c.rgb *= texture(lightmapTex, inLMUV).rgb * pc.light.w;
+  {
+    // The lightmap holds the static lights, the sun included (compared with
+    // the D3D9 renderer); the object's ambient and its dynamic point lights
+    // (muzzle flashes, lamps) are added on top, as the D3D9 lightmap
+    // techniques do unless told otherwise (LMNoAmbient, LMIgnoreLights).
+    vec3 lm = texture(lightmapTex, inLMUV).rgb * pc.light.w + pc.ambient.rgb;
+    float nl = length(inWorldN);
+    if (nl > 1e-4)
+      lm += Lighting(inWorldN / nl, false, false);
+    c.rgb *= lm;
+  }
   else if (lightMode == 1)
   {
     float nl = length(inWorldN);
@@ -110,7 +122,7 @@ void main()
         if (dot(pn, pn) > 1e-6)
           n = normalize(pn);
       }
-      c.rgb *= Lighting(n);
+      c.rgb *= Lighting(n, true, true);
     }
     else
       c.rgb *= pc.ambient.rgb + fr.lightColor[0].rgb * 0.5;
@@ -154,9 +166,9 @@ void main()
   if (at == 3 && !(c.a >= 0.5)) discard;
   if (at == 4 && !(c.a >= 0.25)) discard;
   if (at == 5 && !(c.a >= pc.params.y)) discard;   // material alpha reference
-  // ground and lightmapped surfaces: their lighting is baked, so a shadow
+  // the ground (its lighting is baked into its texture): a shadow
   // from a moving or growing caster takes away part of what is there
-  if (receives && lightMode != 1)
+  if (receives && lightMode == 0)
     c.rgb *= mix(1.0 - fr.shadowParams.z, 1.0, g_SunVis);
   c.rgb = mix(fr.fogColor.rgb, c.rgb, inFog);
   outColor = c;
