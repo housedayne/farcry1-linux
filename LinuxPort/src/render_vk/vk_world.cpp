@@ -338,7 +338,11 @@ bool CVKRenderer::CreateMeshPipelineLayout()
                    m_PhysProps.limits.maxPushConstantsSize, sizeof(MeshPush));
     return false;
   }
-  VkDescriptorSetLayoutBinding b[3]{};
+  VkDescriptorSetLayoutBinding b[4]{};
+  b[3].binding = 3;
+  b[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  b[3].descriptorCount = 1;
+  b[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   for (int i = 0; i < 2; i++)
   {
     b[i].binding = i;
@@ -352,7 +356,7 @@ bool CVKRenderer::CreateMeshPipelineLayout()
   b[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
   li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-  li.bindingCount = 3;
+  li.bindingCount = 4;
   li.pBindings = b;
   if (vkCreateDescriptorSetLayout(m_Device, &li, nullptr, &m_MeshSetLayout) != VK_SUCCESS)
     return false;
@@ -417,17 +421,23 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, in
     {3, (uint32_t)sizeof(SPipTangents), VK_VERTEX_INPUT_RATE_VERTEX},
   };
   const SBufInfoTable &bi = gBufInfoTable[vf];
-  VkVertexInputAttributeDescription attrs[5] = {
+  VkVertexInputAttributeDescription attrs[7] = {
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
     {1, 1, VK_FORMAT_B8G8R8A8_UNORM, 0},
     {2, 1, VK_FORMAT_R32G32_SFLOAT, 4},
     {3, 1, VK_FORMAT_R32G32B32_SFLOAT, 12},
     {4, 1, VK_FORMAT_R32G32_SFLOAT, 24},
+    {5, 1, VK_FORMAT_R32G32B32_SFLOAT, 12},   // tangent (default 0: no normal map)
+    {6, 1, VK_FORMAT_R32G32B32_SFLOAT, 12},   // binormal
   };
   if (bTangents)
   {
     attrs[3].binding = 3;
     attrs[3].offset = offsetof(SPipTangents, m_TNormal);
+    attrs[5].binding = 3;
+    attrs[5].offset = offsetof(SPipTangents, m_Tangent);
+    attrs[6].binding = 3;
+    attrs[6].offset = offsetof(SPipTangents, m_Binormal);
   }
   else if (bi.OffsNormal)
   {
@@ -458,7 +468,7 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, in
   VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
   vi.vertexBindingDescriptionCount = nBinds;
   vi.pVertexBindingDescriptions = usedBinds;
-  vi.vertexAttributeDescriptionCount = 5;
+  vi.vertexAttributeDescriptionCount = 7;
   vi.pVertexAttributeDescriptions = attrs;
 
   VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -824,8 +834,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   // textures and blend rules of their own).
   {
     const char *nm = pShader->m_Name.c_str();
-    if (!strnicmp(nm, "terrainlayer", 12))
-      LEAF_EXIT(4);
+    (void)nm;
   }
 
   // render state from the shader's first pass
@@ -855,6 +864,18 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   {
     st = (st & ~(GS_BLEND_MASK | GS_DEPTHWRITE | GS_ALPHATEST_MASK)) | GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA |
          (water == 1 ? GS_DEPTHWRITE : 0);
+    blend = st & GS_BLEND_MASK;
+  }
+  // Terrain detail layers (Shaders/HWScripts/Techniques/
+  // TerrainLayerTemplate.csi, first technique): the layer texture, its
+  // planes and fade distance from the element (S = custom[0..2], fade =
+  // custom[3], T = custom[4..6]), the vertex alpha as the layer's weight,
+  // multiplied onto the terrain at double strength (DST_COLOR SRC_COLOR), so
+  // mid-grey leaves the ground as it is; no depth writes, depth equal.
+  const bool bLayer = !strnicmp(pShader->m_Name.c_str(), "terrainlayer", 12) && re->m_CustomData;
+  if (bLayer)
+  {
+    st = (st & ~(GS_BLEND_MASK | GS_DEPTHWRITE | GS_ALPHATEST_MASK)) | GS_BLSRC_DSTCOL | GS_BLDST_SRCCOL;
     blend = st & GS_BLEND_MASK;
   }
   int cmask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -930,7 +951,9 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   if (!tex && re->m_CustomTexBind[0] > 0)
     tex = UsableTexture(m_TexMan->GetByID(re->m_CustomTexBind[0]));
-  if (!water && re->m_CustomData && pShader->m_Name.c_str()[0] && !strnicmp(pShader->m_Name.c_str(), "Terrain", 7))
+  if (bLayer && !tex)
+    LEAF_EXIT(4);   // layer texture not loaded (yet): leave the ground as it is
+  if (!water && !bLayer && re->m_CustomData && pShader->m_Name.c_str()[0] && !strnicmp(pShader->m_Name.c_str(), "Terrain", 7))
     texGen = (const float *)re->m_CustomData;
   if (!tex)
     tex = ResTexture(pRes, EFTT_DIFFUSE, pShader);
@@ -983,18 +1006,23 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     {GetSampler(lmBind->m_SamplerFlags | VKS_CLAMP), lmBind->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
   };
   VkDescriptorBufferInfo ub{m_FrameUBOBuf, m_FrameUBOOff, sizeof(FrameUBO)};
-  VkWriteDescriptorSet w[3]{};
-  for (int i = 0; i < 3; i++)
+  // normal map: the material's bump map, for lit objects with tangents
+  STexPicVK *bumpTex = (lightMode == 1 && bTangents) ? ResTexture(pRes, EFTT_BUMP, pShader) : nullptr;
+  STexPicVK *bumpBind = bumpTex ? bumpTex : tex;
+  VkDescriptorImageInfo bi3{GetSampler(bumpBind->m_SamplerFlags), bumpBind->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w[4]{};
+  for (int i = 0; i < 4; i++)
   {
     w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w[i].dstBinding = i;
     w[i].descriptorCount = 1;
-    w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    w[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   }
   w[0].pImageInfo = &ii[0];
   w[1].pImageInfo = &ii[1];
   w[2].pBufferInfo = &ub;
-  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 3, w);
+  w[3].pImageInfo = &bi3;
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 4, w);
 
   MeshPush pc;
   const Mat4 &vpm = bNearest ? m_ViewProjNear : m_ViewProj3D;
@@ -1056,10 +1084,19 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   else
     pc.ambient[0] = pc.ambient[1] = pc.ambient[2] = 1.0f;
-  pc.ambient[3] = 0.0f;
+  pc.ambient[3] = bumpTex ? 1.0f : 0.0f;   // normal map bound
   {
     Mat4 world = obj ? FromMatrix44(obj->m_Matrix) : Mat4();
     memcpy(pc.world, world.m, sizeof(pc.world));
+  }
+  if (bLayer)
+  {
+    const float *cd = (const float *)re->m_CustomData;
+    pc.params[2] = 1.0f;
+    pc.params[3] = 2.0f;                 // terrain detail layer
+    pc.params[1] = cd[3] > 0.0f ? cd[3] : 1.0f;   // fade distance
+    pc.texGenS[0] = cd[0]; pc.texGenS[1] = cd[1]; pc.texGenS[2] = cd[2]; pc.texGenS[3] = 0.0f;
+    pc.texGenT[0] = cd[4]; pc.texGenT[1] = cd[5]; pc.texGenT[2] = cd[6]; pc.texGenT[3] = 0.0f;
   }
   if (water == 1)
   {

@@ -5,6 +5,7 @@
 
 layout(set = 0, binding = 0) uniform sampler2D diffuseTex;
 layout(set = 0, binding = 1) uniform sampler2D lightmapTex;
+layout(set = 0, binding = 3) uniform sampler2D bumpTex;
 
 layout(location = 0) in vec4 inColor;
 layout(location = 1) in vec2 inUV;
@@ -12,6 +13,8 @@ layout(location = 2) in float inFog;
 layout(location = 3) in vec3 inWorldPos;
 layout(location = 4) in vec3 inWorldN;
 layout(location = 5) in vec2 inLMUV;
+layout(location = 6) in vec3 inWorldT;
+layout(location = 7) in vec3 inWorldB;
 
 // Ambient plus the lights in the object's mask: directional lights (the sun)
 // by the angle of the surface, point lights also fading out to their radius.
@@ -52,16 +55,37 @@ void main()
   {
     float nl = length(inWorldN);
     if (nl > 1e-4)
-      c.rgb *= Lighting(inWorldN / nl);
+    {
+      vec3 n = inWorldN / nl;
+      // normal map (ambient.w = 1): tangent-space normal, 0..1 -> -1..1
+      if (pc.ambient.w > 0.5 && length(inWorldT) > 1e-4 && length(inWorldB) > 1e-4)
+      {
+        vec3 tn = texture(bumpTex, inUV).xyz * 2.0 - 1.0;
+        vec3 pn = normalize(inWorldT) * tn.x + normalize(inWorldB) * tn.y + n * tn.z;
+        if (dot(pn, pn) > 1e-6)
+          n = normalize(pn);
+      }
+      c.rgb *= Lighting(n);
+    }
     else
       c.rgb *= pc.ambient.rgb + fr.lightColor[0].rgb * 0.5;
   }
 
+  // Terrain detail layer (params.w = 2): fades to neutral grey with
+  // distance (params.y) and by the vertex alpha, blended DST_COLOR SRC_COLOR
+  if (pc.params.w > 1.5)
+  {
+    float viewDist = 1.0 / gl_FragCoord.w;
+    float k = inColor.a * clamp(1.0 - viewDist / pc.params.y, 0.0, 1.0);
+    vec3 d = texture(diffuseTex, inUV).rgb;
+    outColor = vec4(mix(vec3(0.5), d, k), 1.0);
+    return;
+  }
   // Sea surface (params.w = 1): our own water, no texture. inUV is the
   // world position / 8 (texgen); params.y is the time in seconds. A few
   // travelling sine waves give a height field whose slope lights the surface;
   // the crests catch a sun highlight.
-  if (pc.params.w > 0.5)
+  if (pc.params.w > 0.5 && pc.params.w < 1.5)
   {
     vec2 p = inUV * 8.0;
     float t = fr.fogParams.w;
