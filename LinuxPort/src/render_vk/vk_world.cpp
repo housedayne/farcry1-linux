@@ -21,7 +21,7 @@
 #include "CREOcLeaf.h"
 #include <ICryAnimation.h>
 #include <CRESky.h>
-#include "../../../RenderDll/Common/RendElements/CREClientPoly.h"
+#include <RendElements/CREClientPoly.h>
 #include <I3DEngine.h>
 #include "mesh_vert.h"
 #include "mesh_frag.h"
