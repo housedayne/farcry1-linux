@@ -155,8 +155,12 @@ public:
   virtual void UpdateIndexBuffer(SVertexStream *dest, const void *src, int indexcount, bool bUnLock = true);
   virtual void ReleaseIndexBuffer(SVertexStream *dest);
   virtual void SetCamera(const CCamera &cam);
+  virtual void SetFog(float density, float fogstart, float fogend, const float *color, int fogmode);
+  virtual bool EnableFog(bool enable);
+  virtual void SetFogColor(float *color);
   void SkinObject(class CREOcLeaf *re, CCObject *obj);
   void DrawSky(class CRESky *re, SShader *ef);
+  STexPicVK *NamedTexture(const char *name, SShader *pShader);
   // The 3D engine's coverage buffer (occlusion culling) projects bounding
   // boxes with these; the NULL renderer leaves them unset, which hid brushes.
   virtual void GetModelViewMatrix(float *mat);

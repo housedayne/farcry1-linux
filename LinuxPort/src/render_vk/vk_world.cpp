@@ -312,10 +312,18 @@ struct MeshPush
   float color[4];
   float texGenS[4];
   float texGenT[4];
+  float fogColor[4];
+  float fogParams[4];   // start, end, on
 };
 
 bool CVKRenderer::CreateMeshPipelineLayout()
 {
+  if (m_PhysProps.limits.maxPushConstantsSize < sizeof(MeshPush))
+  {
+    iLog->LogError("Vulkan renderer: the device allows %u bytes of push constants, %zu are needed",
+                   m_PhysProps.limits.maxPushConstantsSize, sizeof(MeshPush));
+    return false;
+  }
   VkPushConstantRange pr{};
   pr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   pr.size = sizeof(MeshPush);
@@ -525,6 +533,47 @@ STexPicVK *CVKRenderer::ResTexture(SRenderShaderResources *pRes, int slot, SShad
   return UsableTexture(it->second);
 }
 
+// Fog state from the 3D engine (the NULL base ignores it).
+void CVKRenderer::SetFog(float density, float fogstart, float fogend, const float *color, int fogmode)
+{
+  CRenderer::m_FS.m_FogDensity = density;
+  CRenderer::m_FS.m_FogStart = fogstart;
+  CRenderer::m_FS.m_FogEnd = fogend;
+  CRenderer::m_FS.m_nFogMode = fogmode;
+  CRenderer::m_FS.m_nCurFogMode = fogmode;
+  CRenderer::m_FS.m_FogColor = m_bHeatVision ? CFColor(0.0f, 0.0f, 0.0f, 1.0f) : CFColor(color[0], color[1], color[2], 1.0f);
+}
+
+bool CVKRenderer::EnableFog(bool enable)
+{
+  bool prev = CRenderer::m_FS.m_bEnable;
+  CRenderer::m_FS.m_bEnable = enable;
+  return prev;
+}
+
+void CVKRenderer::SetFogColor(float *color)
+{
+  CRenderer::m_FS.m_FogColor = CFColor(color[0], color[1], color[2], 1.0f);
+}
+
+// A texture the shader scripts name directly (water, effects), loaded once.
+STexPicVK *CVKRenderer::NamedTexture(const char *name, SShader *pShader)
+{
+  std::string key = std::string("|") + name;
+  auto it = m_ResTextures.find(key);
+  if (it == m_ResTextures.end())
+  {
+    STexPic *tp = m_cEF.mfLoadResourceTexture(name, "Textures/", 0, 0, eTT_Base, pShader, nullptr);
+    if (tp && !tp->IsTextureLoaded())
+    {
+      tp->Release(false);
+      tp = nullptr;
+    }
+    it = m_ResTextures.emplace(key, tp).first;
+  }
+  return UsableTexture(it->second);
+}
+
 void CVKRenderer::ReleaseResTextures()
 {
   for (auto &e : m_ResTextures)
@@ -641,11 +690,11 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
       (chunk->shaderItem.m_pShader && (((SShader *)chunk->shaderItem.m_pShader->GetTemplate(-1))->m_Flags3 & EF3_NODRAW)))
     LEAF_EXIT(9);
 
-  // Not drawn yet: water (stage 4) and the terrain's detail material layers
-  // (they need the layer textures and blend rules of their own).
+  // Not drawn yet: the terrain's detail material layers (they need the layer
+  // textures and blend rules of their own).
   {
     const char *nm = pShader->m_Name.c_str();
-    if (strstr(nm, "water") || strstr(nm, "Water") || !strnicmp(nm, "terrainlayer", 12))
+    if (!strnicmp(nm, "terrainlayer", 12))
       LEAF_EXIT(4);
   }
 
@@ -655,6 +704,27 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   int blend = st & GS_BLEND_MASK;
   if ((blend & GS_BLDST_MASK) > GS_BLDST_ONEMINUSDSTALPHA)
     blend &= GS_BLSRC_MASK;
+  // Water, after the simplest techniques of Shaders/HWScripts/Techniques/
+  // terrainWater.csl (their hardware techniques are not used here): the
+  // surface is W01blue03 projected from above at 1/8 tiling, blended by the
+  // vertex alpha with depth writes; the beach foam is "wave1" over the mesh's
+  // own coordinates, blended without depth writes; the sea floor draws as
+  // terrain does. All are two-sided.
+  int water = 0;   // 1 surface, 2 beach foam
+  {
+    const char *nm = pShader->m_Name.c_str();
+    if (strstr(nm, "beach") || strstr(nm, "Beach"))
+      water = 2;
+    else if ((strstr(nm, "water") || strstr(nm, "Water") || strstr(nm, "ocean") || strstr(nm, "Ocean")) &&
+             !(strstr(nm, "bottom") || strstr(nm, "Bottom")))
+      water = 1;
+  }
+  if (water)
+  {
+    st = (st & ~(GS_BLEND_MASK | GS_DEPTHWRITE | GS_ALPHATEST_MASK)) | GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA |
+         (water == 1 ? GS_DEPTHWRITE : 0);
+    blend = st & GS_BLEND_MASK;
+  }
   int cmask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
   if (st & GS_NOCOLMASK)
     LEAF_EXIT(5);   // depth/stencil-only passes come later
@@ -669,9 +739,28 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   // terrain.csl: S = (0, d2, 0, d0), T = (d2, 0, 0, d1)).
   STexPicVK *tex = nullptr;
   const float *texGen = nullptr;
-  if (re->m_CustomTexBind[0] > 0)
+  float tint[4] = {1, 1, 1, 1};
+  float waterS[4] = {0.125f, 0, 0, 0}, waterT[4] = {0, 0.125f, 0, 0};
+  if (water)
+  {
+    tex = NamedTexture(water == 1 ? "Textures/liquids/W01blue03" : "wave1", pShader);
+    if (!tex)
+    {
+      // game file missing: a plain sea colour, so the water still shows
+      static const float sea[4] = {0.10f, 0.28f, 0.36f, 1.0f}, foam[4] = {0.85f, 0.9f, 0.9f, 0.6f};
+      memcpy(tint, water == 1 ? sea : foam, sizeof(tint));
+      tex = White3D();
+    }
+    if (water == 1)
+    {
+      Vec3d cp = GetCamera().GetPos();
+      waterS[3] = cp.x / 8;
+      waterT[3] = cp.y / 8;
+    }
+  }
+  if (!tex && re->m_CustomTexBind[0] > 0)
     tex = UsableTexture(m_TexMan->GetByID(re->m_CustomTexBind[0]));
-  if (re->m_CustomData && pShader->m_Name.c_str()[0] && !strnicmp(pShader->m_Name.c_str(), "Terrain", 7))
+  if (!water && re->m_CustomData && pShader->m_Name.c_str()[0] && !strnicmp(pShader->m_Name.c_str(), "Terrain", 7))
     texGen = (const float *)re->m_CustomData;
   if (!tex)
     tex = ResTexture(pRes, EFTT_DIFFUSE, pShader);
@@ -696,7 +785,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
 
   int savedState = m_CurState, savedCull = m_CullMode;
   m_CurState = st;
-  m_CullMode = (pShader && pShader->m_eCull == eCULL_None) ? R_CULL_DISABLE :
+  m_CullMode = (water || (pShader && pShader->m_eCull == eCULL_None)) ? R_CULL_DISABLE :
                (pShader && pShader->m_eCull == eCULL_Front) ? R_CULL_FRONT : R_CULL_BACK;
   ApplyDynamicState(cmd);
   // The D3D9 renderer culls clockwise triangles for "back" (D3DCULL_CW), so
@@ -759,9 +848,25 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     g_DrawLog[key]++;
   }
   pc.params[2] = texGen ? 1.0f : 0.0f;
-  pc.color[0] = pc.color[1] = pc.color[2] = pc.color[3] = 1.0f;
+  memcpy(pc.color, tint, sizeof(pc.color));
   memset(pc.texGenS, 0, sizeof(pc.texGenS));
   memset(pc.texGenT, 0, sizeof(pc.texGenT));
+  // Distance fog (D3D9: linear table fog on view depth), not on the
+  // first-person weapon.
+  pc.fogColor[0] = CRenderer::m_FS.m_FogColor[0];
+  pc.fogColor[1] = CRenderer::m_FS.m_FogColor[1];
+  pc.fogColor[2] = CRenderer::m_FS.m_FogColor[2];
+  pc.fogColor[3] = 1.0f;
+  pc.fogParams[0] = CRenderer::m_FS.m_FogStart;
+  pc.fogParams[1] = CRenderer::m_FS.m_FogEnd > CRenderer::m_FS.m_FogStart + 0.01f ? CRenderer::m_FS.m_FogEnd : CRenderer::m_FS.m_FogStart + 0.01f;
+  pc.fogParams[2] = (CRenderer::m_FS.m_bEnable && !bNearest && !(pShader->m_Flags & EF_FOGSHADER)) ? 1.0f : 0.0f;
+  pc.fogParams[3] = 0.0f;
+  if (water == 1)
+  {
+    pc.params[2] = 1.0f;
+    memcpy(pc.texGenS, waterS, sizeof(waterS));
+    memcpy(pc.texGenT, waterT, sizeof(waterT));
+  }
   if (texGen)
   {
     pc.texGenS[1] = texGen[2];

@@ -8,6 +8,8 @@ layout(push_constant) uniform Push {
   vec4 color;    // constant colour (object / material)
   vec4 texGenS;  // with params.z = 1: u = dot(texGenS, (pos, 1)) (Crytek's ObjectLinear texgen)
   vec4 texGenT;  //                    v = dot(texGenT, (pos, 1))
+  vec4 fogColor;
+  vec4 fogParams; // x: start, y: end, z: on (linear fog on view depth)
 } pc;
 
 layout(location = 0) in vec3 inPos;
@@ -16,12 +18,16 @@ layout(location = 2) in vec2 inUV;
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec2 outUV;
+layout(location = 2) out float outFog;   // 1: no fog, 0: all fog
 
 void main()
 {
   gl_Position = pc.mvp * vec4(inPos, 1.0);
   outColor = inColor * pc.color;
   outUV = inUV;
+  outFog = 1.0;
+  if (pc.fogParams.z > 0.5)
+    outFog = clamp((pc.fogParams.y - gl_Position.w) / (pc.fogParams.y - pc.fogParams.x), 0.0, 1.0);
   if (pc.params.z > 0.5)
     outUV = vec2(dot(pc.texGenS, vec4(inPos, 1.0)), dot(pc.texGenT, vec4(inPos, 1.0)));
 }
