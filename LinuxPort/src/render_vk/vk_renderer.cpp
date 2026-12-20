@@ -355,7 +355,7 @@ bool CVKRenderer::InitDevice()
     VK_CHECK(vkAllocateCommandBuffers(m_Device, &ai, &f.cmd));
     VkSemaphoreCreateInfo bs{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VK_CHECK(vkCreateSemaphore(m_Device, &bs, nullptr, &f.acquired));
-    if (!CreateBuffer(f.vb, VB_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+    if (!CreateBuffer(f.vb, VB_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
       return false;
   }
@@ -638,6 +638,7 @@ void CVKRenderer::ShutDown(bool bReInit)
   if (m_FS) vkDestroyShaderModule(m_Device, m_FS, nullptr);
   if (m_PipeLayout) vkDestroyPipelineLayout(m_Device, m_PipeLayout, nullptr);
   if (m_SetLayout) vkDestroyDescriptorSetLayout(m_Device, m_SetLayout, nullptr);
+  if (m_MeshSetLayout) vkDestroyDescriptorSetLayout(m_Device, m_MeshSetLayout, nullptr);
 
   for (int i = 0; i < FRAMES; i++)
   {

@@ -117,7 +117,7 @@ foreach(shader ui.vert ui.frag mesh.vert mesh.frag)
   add_custom_command(
     OUTPUT ${VK_SHADER_OUT}/${var}.h
     COMMAND ${GLSLANG_VALIDATOR} -V --vn ${var}_spv -o ${VK_SHADER_OUT}/${var}.h ${VK_SHADER_DIR}/${shader}
-    DEPENDS ${VK_SHADER_DIR}/${shader}
+    DEPENDS ${VK_SHADER_DIR}/${shader} ${VK_SHADER_DIR}/mesh_common.glsl
     COMMENT "Compiling shader ${shader}")
   list(APPEND VK_SHADER_HEADERS ${VK_SHADER_OUT}/${var}.h)
 endforeach()

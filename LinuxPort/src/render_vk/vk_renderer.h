@@ -269,6 +269,7 @@ private:
 
   // pipelines
   VkDescriptorSetLayout m_SetLayout = VK_NULL_HANDLE;
+  VkDescriptorSetLayout m_MeshSetLayout = VK_NULL_HANDLE;   // diffuse, lightmap, frame data (push descriptors)
   VkPipelineLayout m_PipeLayout = VK_NULL_HANDLE;
   VkShaderModule m_VS = VK_NULL_HANDLE, m_FS = VK_NULL_HANDLE;
   std::unordered_map<uint32_t, VkPipeline> m_Pipelines;
@@ -309,7 +310,7 @@ private:
   void GeomForget(const void *data);
   bool GeomBind(const void *data, VkDeviceSize bytes, bool bDynamic, VkBuffer &buf, VkDeviceSize &offset);
   bool CreateMeshPipelineLayout();
-  VkPipeline GetMeshPipeline(int vertexFormat, int blendBits, int colorMask);
+  VkPipeline GetMeshPipeline(int vertexFormat, int blendBits, int colorMask, int lmStride = 0, bool bTangents = false);
   void DrawRenderItem(struct SRendItemPre *ri);
   void DrawLeaf(class CREOcLeaf *re, struct SShader *pShader, struct SRenderShaderResources *pRes, class CCObject *obj);
 
@@ -318,7 +319,7 @@ private:
   std::vector<RetiredRange> m_GeomRetired;
   VkPipelineLayout m_MeshLayout = VK_NULL_HANDLE;
   VkShaderModule m_MeshVS = VK_NULL_HANDLE, m_MeshFS = VK_NULL_HANDLE;
-  std::unordered_map<uint32_t, VkPipeline> m_MeshPipelines;
+  std::unordered_map<uint64_t, VkPipeline> m_MeshPipelines;
   STexPicVK *White3D();
   STexPicVK *ResTexture(SRenderShaderResources *pRes, int slot, SShader *pShader);
   void ReleaseResTextures();
@@ -328,7 +329,12 @@ private:
   vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D, m_ViewProjNear;
   std::unordered_set<CCObject *> m_Skinned;   // characters skinned this frame
   int m_SkinnedFrame = -1;
-  bool m_bForceClamp = false;   // sky faces: no wrap-around at their edges
+  bool m_bForceClamp = false;
+  // per-frame lighting and fog (FrameUBO in vk_world.cpp), in the frame's ring
+  VkBuffer m_FrameUBOBuf = VK_NULL_HANDLE;
+  VkDeviceSize m_FrameUBOOff = 0;
+  int m_FrameLightIndex[32];   // engine light slot -> UBO slot, -1: none
+  bool UploadFrameData();   // sky faces: no wrap-around at their edges
   int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)

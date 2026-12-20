@@ -309,13 +309,26 @@ void CVKRenderer::ReleaseIndexBuffer(SVertexStream *dest)
 struct MeshPush
 {
   float mvp[16];
-  float params[4];
+  float world[16];      // object -> world (positions and normals for lighting)
+  float params[4];      // x: alpha test, y: alpha ref / time, z: texgen, w: sea surface
   float color[4];
   float texGenS[4];
   float texGenT[4];
-  float fogColor[4];
-  float fogParams[4];   // start, end, on
+  float light[4];       // x: mode (0 unlit, 1 lights, 2 lightmap), y: light mask (bits), z: fog on, w: lightmap scale
+  float ambient[4];
 };
+
+// Per frame, in the frame's ring buffer (std140): fog, time and the lights
+// of this frame (CRenderer::m_RP.m_DLights[1], up to 32, as the engine's
+// per-object light masks index them).
+struct FrameUBO
+{
+  float fogColor[4];
+  float fogParams[4];   // start, end, unused, time
+  float lightPos[32][4];   // xyz, radius (0: directional, xyz = direction towards the light)
+  float lightColor[32][4];
+};
+
 
 bool CVKRenderer::CreateMeshPipelineLayout()
 {
@@ -325,12 +338,30 @@ bool CVKRenderer::CreateMeshPipelineLayout()
                    m_PhysProps.limits.maxPushConstantsSize, sizeof(MeshPush));
     return false;
   }
+  VkDescriptorSetLayoutBinding b[3]{};
+  for (int i = 0; i < 2; i++)
+  {
+    b[i].binding = i;
+    b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    b[i].descriptorCount = 1;
+    b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
+  b[2].binding = 2;
+  b[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  b[2].descriptorCount = 1;
+  b[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+  li.bindingCount = 3;
+  li.pBindings = b;
+  if (vkCreateDescriptorSetLayout(m_Device, &li, nullptr, &m_MeshSetLayout) != VK_SUCCESS)
+    return false;
   VkPushConstantRange pr{};
   pr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   pr.size = sizeof(MeshPush);
   VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pi.setLayoutCount = 1;
-  pi.pSetLayouts = &m_SetLayout;
+  pi.pSetLayouts = &m_MeshSetLayout;
   pi.pushConstantRangeCount = 1;
   pi.pPushConstantRanges = &pr;
   if (vkCreatePipelineLayout(m_Device, &pi, nullptr, &m_MeshLayout) != VK_SUCCESS)
@@ -346,7 +377,8 @@ bool CVKRenderer::CreateMeshPipelineLayout()
   if (vkCreateShaderModule(m_Device, &si, nullptr, &m_MeshFS) != VK_SUCCESS)
     return false;
 
-  // default attributes: white colour (B8G8R8A8), uv (0,0)
+  // default attributes: white colour (B8G8R8A8) at 0, uv (0,0) at 4,
+  // normal (0,0,0: unlit) at 12, lightmap uv (0,0) at 24
   if (!CreateBuffer(m_DefaultAttribs, 64, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
     return false;
@@ -357,11 +389,12 @@ bool CVKRenderer::CreateMeshPipelineLayout()
 
 // One pipeline per vertex format and blend/colour-mask state; depth, culling
 // and topology (within the triangle class) are dynamic.
-VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask)
+VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, int lmStride, bool bTangents)
 {
   if (!m_MeshLayout && !CreateMeshPipelineLayout())
     return VK_NULL_HANDLE;
-  uint32_t key = (uint32_t)vf | ((uint32_t)blendBits << 8) | ((uint32_t)colorMask << 24);
+  uint64_t key = (uint64_t)vf | ((uint64_t)blendBits << 8) | ((uint64_t)colorMask << 24) | ((uint64_t)lmStride << 32) |
+                 ((uint64_t)(bTangents ? 1 : 0) << 48);
   auto it = m_MeshPipelines.find(key);
   if (it != m_MeshPipelines.end())
     return it->second;
@@ -375,17 +408,43 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask)
   stages[1].module = m_MeshFS;
   stages[1].pName = "main";
 
-  // binding 0: the mesh's vertices; binding 1: defaults (stride 0)
-  VkVertexInputBindingDescription binds[2] = {
+  // binding 0: the mesh's vertices; 1: defaults (stride 0); 2: the
+  // object's lightmap coordinates; 3: the tangent stream (normals)
+  VkVertexInputBindingDescription binds[4] = {
     {0, (uint32_t)m_VertexSize[vf], VK_VERTEX_INPUT_RATE_VERTEX},
     {1, 0, VK_VERTEX_INPUT_RATE_VERTEX},
+    {2, (uint32_t)lmStride, VK_VERTEX_INPUT_RATE_VERTEX},
+    {3, (uint32_t)sizeof(SPipTangents), VK_VERTEX_INPUT_RATE_VERTEX},
   };
   const SBufInfoTable &bi = gBufInfoTable[vf];
-  VkVertexInputAttributeDescription attrs[3] = {
+  VkVertexInputAttributeDescription attrs[5] = {
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
     {1, 1, VK_FORMAT_B8G8R8A8_UNORM, 0},
     {2, 1, VK_FORMAT_R32G32_SFLOAT, 4},
+    {3, 1, VK_FORMAT_R32G32B32_SFLOAT, 12},
+    {4, 1, VK_FORMAT_R32G32_SFLOAT, 24},
   };
+  if (bTangents)
+  {
+    attrs[3].binding = 3;
+    attrs[3].offset = offsetof(SPipTangents, m_TNormal);
+  }
+  else if (bi.OffsNormal)
+  {
+    attrs[3].binding = 0;
+    attrs[3].offset = bi.OffsNormal;
+  }
+  if (lmStride)
+  {
+    attrs[4].binding = 2;
+    attrs[4].offset = 0;
+  }
+  uint32_t nBinds = 2;
+  VkVertexInputBindingDescription usedBinds[4] = {binds[0], binds[1]};
+  if (lmStride)
+    usedBinds[nBinds++] = binds[2];
+  if (bTangents)
+    usedBinds[nBinds++] = binds[3];
   if (bi.OffsColor)
   {
     attrs[1].binding = 0;
@@ -397,9 +456,9 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask)
     attrs[2].offset = bi.OffsTC;
   }
   VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-  vi.vertexBindingDescriptionCount = 2;
-  vi.pVertexBindingDescriptions = binds;
-  vi.vertexAttributeDescriptionCount = 3;
+  vi.vertexBindingDescriptionCount = nBinds;
+  vi.pVertexBindingDescriptions = usedBinds;
+  vi.vertexAttributeDescriptionCount = 5;
   vi.pVertexAttributeDescriptions = attrs;
 
   VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -506,6 +565,9 @@ static int g_LeafExit[16], g_TypeCount[64];
 // draw mode, and how many times.
 static int g_DebugLevel = getenv("FC_VK_DEBUG") ? atoi(getenv("FC_VK_DEBUG")) : 0;
 static std::map<std::string, int> g_DrawLog;
+// Lightmap brightness: 1 matches the D3D9 renderer (compared side by side);
+// FC_VK_LMSCALE overrides it.
+static float g_LightmapScale = getenv("FC_VK_LMSCALE") ? (float)atof(getenv("FC_VK_LMSCALE")) : 1.0f;
 
 // A material texture, loaded on first use: Crytek's shader passes load the
 // material textures they refer to, and this renderer does not run those.
@@ -532,6 +594,67 @@ STexPicVK *CVKRenderer::ResTexture(SRenderShaderResources *pRes, int slot, SShad
     it = m_ResTextures.emplace(key, tp).first;
   }
   return UsableTexture(it->second);
+}
+
+// The frame's fog, time and lights, in the frame's ring buffer for the mesh
+// shaders. Lights are the engine's light list for the main view; objects
+// pick theirs through m_DynLMMask (bit i: m_RP.m_DLights[1][i]).
+bool CVKRenderer::UploadFrameData()
+{
+  Frame &f = m_Frames[m_FrameIdx];
+  const VkDeviceSize align = max((VkDeviceSize)256, m_PhysProps.limits.minUniformBufferOffsetAlignment);
+  VkDeviceSize off = (f.vbUsed + align - 1) & ~(align - 1);
+  if (off + sizeof(FrameUBO) > f.vb.size)
+    return false;
+  FrameUBO u;
+  memset(&u, 0, sizeof(u));
+  u.fogColor[0] = CRenderer::m_FS.m_FogColor[0];
+  u.fogColor[1] = CRenderer::m_FS.m_FogColor[1];
+  u.fogColor[2] = CRenderer::m_FS.m_FogColor[2];
+  u.fogColor[3] = 1.0f;
+  u.fogParams[0] = CRenderer::m_FS.m_FogStart;
+  u.fogParams[1] = max(CRenderer::m_FS.m_FogEnd, CRenderer::m_FS.m_FogStart + 0.01f);
+  u.fogParams[3] = (float)fmod(m_RP.m_RealTime, 3600.0);
+  const Vec3d cam = GetCamera().GetPos();
+  int n = 0;
+  for (int i = 0; i < 32; i++)
+    m_FrameLightIndex[i] = -1;
+  TArray<CDLight *> &lights = m_RP.m_DLights[SRendItem::m_RecurseLevel];
+  for (int i = 0; i < lights.Num() && i < 32; i++)
+  {
+    CDLight *l = lights[i];
+    if (!l || (l->m_Flags & DLF_FAKE))
+      continue;
+    m_FrameLightIndex[i] = n;
+    if ((l->m_Flags & (DLF_SUN | DLF_DIRECTIONAL)) || l->m_fRadius <= 0.0f)
+    {
+      Vec3d d = l->m_Origin - cam;
+      float len = d.Length();
+      if (len < 0.001f)
+        d = Vec3d(0, 0, 1), len = 1;
+      u.lightPos[n][0] = d.x / len;
+      u.lightPos[n][1] = d.y / len;
+      u.lightPos[n][2] = d.z / len;
+      u.lightPos[n][3] = 0.0f;
+    }
+    else
+    {
+      u.lightPos[n][0] = l->m_Origin.x;
+      u.lightPos[n][1] = l->m_Origin.y;
+      u.lightPos[n][2] = l->m_Origin.z;
+      u.lightPos[n][3] = l->m_fRadius;
+    }
+    u.lightColor[n][0] = l->m_Color[0];
+    u.lightColor[n][1] = l->m_Color[1];
+    u.lightColor[n][2] = l->m_Color[2];
+    u.lightColor[n][3] = 1.0f;
+    n++;
+  }
+  memcpy((byte *)f.vb.mapped + off, &u, sizeof(u));
+  f.vbUsed = off + sizeof(u);
+  m_FrameUBOBuf = f.vb.buf;
+  m_FrameUBOOff = off;
+  return true;
 }
 
 // Fog state from the 3D engine (the NULL base ignores it).
@@ -656,7 +779,16 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     LEAF_EXIT(9);
   m_RP.m_pRE = re;
   SkinObject(re, obj);
-  if (!re->mfCheckUpdate(pShader->m_VertexFormatId, 0))
+  // the tangent stream carries the normals used for lighting; only meshes
+  // that have one in their source data can give it
+  int nUpdFlags = 0;
+  if (re->m_pBuffer)
+  {
+    CLeafBuffer *src = re->m_pBuffer->GetVertexContainer();
+    if (src && src->m_pSecVertBuffer && src->m_pSecVertBuffer->m_VS[VSF_TANGENTS].m_VData)
+      nUpdFlags = SHPF_TANGENTS;
+  }
+  if (!re->mfCheckUpdate(pShader->m_VertexFormatId, nUpdFlags))
     LEAF_EXIT(10);
   CLeafBuffer *vlb = lb->GetVertexContainer();
   CVertexBuffer *vb = vlb ? vlb->m_pVertexBuffer : nullptr;
@@ -728,7 +860,44 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   int cmask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
   if (st & GS_NOCOLMASK)
     LEAF_EXIT(5);   // depth/stencil-only passes come later
-  VkPipeline pipe = GetMeshPipeline(vf, blend, cmask);
+  // Lighting: lightmapped objects (most of the level's architecture) use
+  // their lightmap; others with normals are lit by the ambient colour and
+  // the lights in their mask; terrain, water and objects without normals
+  // keep the colours they carry (terrain textures have the lighting in them).
+  int lightMode = 0;
+  STexPicVK *lmTex = nullptr;
+  const void *lmData = nullptr;
+  VkDeviceSize lmBytes = 0;
+  int lmStride = 0;
+  const bool bTerrain = !strnicmp(pShader->m_Name.c_str(), "Terrain", 7);
+  if (!water && !bTerrain && obj && obj->m_nLMId > 0 && obj->m_pLMTCBufferO)
+  {
+    // The object's lightmap coordinates: its own buffer if it has one, else
+    // the source copy (D3D9 reads that one too), two floats per vertex.
+    CLeafBuffer *lt = obj->m_pLMTCBufferO;
+    if (lt->m_pVertexBuffer && lt->m_pVertexBuffer->m_VS[VSF_GENERAL].m_VData)
+    {
+      lmData = lt->m_pVertexBuffer->m_VS[VSF_GENERAL].m_VData;
+      lmStride = m_VertexSize[lt->m_pVertexBuffer->m_vertexformat];
+      lmBytes = (VkDeviceSize)lt->m_pVertexBuffer->m_NumVerts * lmStride;
+    }
+    else if (lt->m_pSecVertBuffer && lt->m_pSecVertBuffer->m_VS[VSF_GENERAL].m_VData && lt->m_SecVertCount >= vb->m_NumVerts)
+    {
+      lmData = lt->m_pSecVertBuffer->m_VS[VSF_GENERAL].m_VData;
+      lmStride = sizeof(struct_VERTEX_FORMAT_TEX2F);
+      lmBytes = (VkDeviceSize)lt->m_SecVertCount * lmStride;
+    }
+    if (lmData)
+      lmTex = UsableTexture(m_TexMan->GetByID(obj->m_nLMId));
+    if (lmTex)
+      lightMode = 2;
+    else
+      lmData = nullptr, lmStride = 0;
+  }
+  const bool bTangents = vb->m_VS[VSF_TANGENTS].m_VData != nullptr;
+  if (!lightMode && !water && !bTerrain && obj && (bTangents || gBufInfoTable[vf].OffsNormal))
+    lightMode = 1;
+  VkPipeline pipe = GetMeshPipeline(vf, blend, cmask, lmStride, bTangents);
   if (!pipe)
     LEAF_EXIT(6);
 
@@ -808,13 +977,24 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   m_CurState = savedState;
   m_CullMode = savedCull;
 
-  VkDescriptorImageInfo ii{GetSampler(tex->m_SamplerFlags), tex->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  w.dstBinding = 0;
-  w.descriptorCount = 1;
-  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  w.pImageInfo = &ii;
-  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 1, &w);
+  STexPicVK *lmBind = lmTex ? lmTex : tex;
+  VkDescriptorImageInfo ii[2] = {
+    {GetSampler(tex->m_SamplerFlags), tex->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {GetSampler(lmBind->m_SamplerFlags | VKS_CLAMP), lmBind->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+  };
+  VkDescriptorBufferInfo ub{m_FrameUBOBuf, m_FrameUBOOff, sizeof(FrameUBO)};
+  VkWriteDescriptorSet w[3]{};
+  for (int i = 0; i < 3; i++)
+  {
+    w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w[i].dstBinding = i;
+    w[i].descriptorCount = 1;
+    w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  }
+  w[0].pImageInfo = &ii[0];
+  w[1].pImageInfo = &ii[1];
+  w[2].pBufferInfo = &ub;
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 3, w);
 
   MeshPush pc;
   const Mat4 &vpm = bNearest ? m_ViewProjNear : m_ViewProj3D;
@@ -844,24 +1024,43 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   if (g_DebugLevel >= 2)
   {
     char key[384];
-    snprintf(key, sizeof(key), "%s | tex %s | vf%d prim%d texgen%d alpha%d blend%x", pShader->m_Name.c_str(),
-             tex->m_SearchName.c_str(), vf, (int)lb->m_nPrimetiveType, texGen ? 1 : 0, at, blend);
+    snprintf(key, sizeof(key), "%s | tex %s | vf%d prim%d texgen%d alpha%d blend%x light%d%s", pShader->m_Name.c_str(),
+             tex->m_SearchName.c_str(), vf, (int)lb->m_nPrimetiveType, texGen ? 1 : 0, at, blend, lightMode,
+             bTangents ? " tangents" : "");
     g_DrawLog[key]++;
   }
   pc.params[2] = texGen ? 1.0f : 0.0f;
   memcpy(pc.color, tint, sizeof(pc.color));
   memset(pc.texGenS, 0, sizeof(pc.texGenS));
   memset(pc.texGenT, 0, sizeof(pc.texGenT));
-  // Distance fog (D3D9: linear table fog on view depth), not on the
-  // first-person weapon.
-  pc.fogColor[0] = CRenderer::m_FS.m_FogColor[0];
-  pc.fogColor[1] = CRenderer::m_FS.m_FogColor[1];
-  pc.fogColor[2] = CRenderer::m_FS.m_FogColor[2];
-  pc.fogColor[3] = 1.0f;
-  pc.fogParams[0] = CRenderer::m_FS.m_FogStart;
-  pc.fogParams[1] = CRenderer::m_FS.m_FogEnd > CRenderer::m_FS.m_FogStart + 0.01f ? CRenderer::m_FS.m_FogEnd : CRenderer::m_FS.m_FogStart + 0.01f;
-  pc.fogParams[2] = (CRenderer::m_FS.m_bEnable && !bNearest && !(pShader->m_Flags & EF_FOGSHADER)) ? 1.0f : 0.0f;
-  pc.fogParams[3] = 0.0f;
+  // Distance fog (D3D9: linear table fog on view depth; the frame data has
+  // its colour and range), not on the first-person weapon.
+  pc.light[2] = (CRenderer::m_FS.m_bEnable && !bNearest && !(pShader->m_Flags & EF_FOGSHADER)) ? 1.0f : 0.0f;
+  pc.light[0] = (float)lightMode;
+  {
+    uint32_t mask = 0;
+    if (lightMode == 1 && obj)
+      for (int i = 0; i < 32; i++)
+        if ((obj->m_DynLMMask & (1u << i)) && m_FrameLightIndex[i] >= 0)
+          mask |= 1u << m_FrameLightIndex[i];
+    pc.light[1] = (float)mask;   // exact below 2^24; the shader reads it back as an integer
+    if (mask >= (1u << 24))
+      pc.light[1] = (float)(mask & 0xffffff);
+  }
+  pc.light[3] = g_LightmapScale;
+  if (obj)
+  {
+    pc.ambient[0] = obj->m_AmbColor.x;
+    pc.ambient[1] = obj->m_AmbColor.y;
+    pc.ambient[2] = obj->m_AmbColor.z;
+  }
+  else
+    pc.ambient[0] = pc.ambient[1] = pc.ambient[2] = 1.0f;
+  pc.ambient[3] = 0.0f;
+  {
+    Mat4 world = obj ? FromMatrix44(obj->m_Matrix) : Mat4();
+    memcpy(pc.world, world.m, sizeof(pc.world));
+  }
   if (water == 1)
   {
     pc.params[1] = (float)fmod(m_RP.m_RealTime, 3600.0);
@@ -879,9 +1078,19 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   vkCmdPushConstants(cmd, m_MeshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
-  VkBuffer bufs[2] = {vbuf, m_DefaultAttribs.buf};
-  VkDeviceSize offs[2] = {voff, 0};
-  vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+  VkBuffer bufs[4] = {vbuf, m_DefaultAttribs.buf, m_DefaultAttribs.buf, m_DefaultAttribs.buf};
+  VkDeviceSize offs[4] = {voff, 0, 0, 0};
+  if (lmData)
+  {
+    if (!GeomBind(lmData, lmBytes, false, bufs[2], offs[2]))
+      LEAF_EXIT(8);
+  }
+  if (bTangents)
+  {
+    if (!GeomBind(vb->m_VS[VSF_TANGENTS].m_VData, (VkDeviceSize)vb->m_NumVerts * sizeof(SPipTangents), vb->m_bDynamic, bufs[3], offs[3]))
+      LEAF_EXIT(8);
+  }
+  vkCmdBindVertexBuffers(cmd, 0, 4, bufs, offs);
   vkCmdBindIndexBuffer(cmd, ibuf, ioff, VK_INDEX_TYPE_UINT16);
 
   const int nIndices = lb->m_Indices.m_nItems;
@@ -1112,6 +1321,8 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
     // frame become render items here, as in the D3D9 pipeline.
     EF_UpdateSplashes(m_RP.m_RealTime);
     EF_AddClientPolys3D();
+    if (!UploadFrameData())
+      return;
     static const int order[] = {EFSLIST_PREPROCESS_ID, EFSLIST_STENCIL_ID, EFSLIST_GENERAL_ID,
                                 EFSLIST_UNSORTED_ID, EFSLIST_DISTSORT_ID, EFSLIST_LAST_ID};
     for (int list : order)

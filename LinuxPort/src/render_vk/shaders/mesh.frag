@@ -1,25 +1,61 @@
 #version 450
 
-layout(push_constant) uniform Push {
-  mat4 mvp;
-  vec4 params;
-  vec4 color;
-  vec4 texGenS;  // with params.z = 1: u = dot(texGenS, (pos, 1)) (Crytek's ObjectLinear texgen)
-  vec4 texGenT;  //                    v = dot(texGenT, (pos, 1))
-  vec4 fogColor;
-  vec4 fogParams; // x: start, y: end, z: on (linear fog on view depth)
-} pc;
+#extension GL_GOOGLE_include_directive : require
+#include "mesh_common.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D diffuseTex;
+layout(set = 0, binding = 1) uniform sampler2D lightmapTex;
 
 layout(location = 0) in vec4 inColor;
 layout(location = 1) in vec2 inUV;
 layout(location = 2) in float inFog;
+layout(location = 3) in vec3 inWorldPos;
+layout(location = 4) in vec3 inWorldN;
+layout(location = 5) in vec2 inLMUV;
+
+// Ambient plus the lights in the object's mask: directional lights (the sun)
+// by the angle of the surface, point lights also fading out to their radius.
+vec3 Lighting(vec3 n)
+{
+  vec3 sum = pc.ambient.rgb;
+  uint mask = uint(pc.light.y);
+  for (int i = 0; i < 32 && mask != 0u; i++, mask >>= 1)
+  {
+    if ((mask & 1u) == 0u)
+      continue;
+    vec4 lp = fr.lightPos[i];
+    vec3 l;
+    float att = 1.0;
+    if (lp.w <= 0.0)
+      l = lp.xyz;
+    else
+    {
+      vec3 d = lp.xyz - inWorldPos;
+      float dist = length(d);
+      l = d / max(dist, 1e-4);
+      float x = clamp(1.0 - dist / lp.w, 0.0, 1.0);
+      att = x * x;
+    }
+    sum += fr.lightColor[i].rgb * max(dot(n, l), 0.0) * att;
+  }
+  return sum;
+}
 layout(location = 0) out vec4 outColor;
 
 void main()
 {
   vec4 c = texture(diffuseTex, inUV) * inColor;
+  int lightMode = int(pc.light.x + 0.5);
+  if (lightMode == 2)
+    c.rgb *= texture(lightmapTex, inLMUV).rgb * pc.light.w;
+  else if (lightMode == 1)
+  {
+    float nl = length(inWorldN);
+    if (nl > 1e-4)
+      c.rgb *= Lighting(inWorldN / nl);
+    else
+      c.rgb *= pc.ambient.rgb + fr.lightColor[0].rgb * 0.5;
+  }
 
   // Sea surface (params.w = 1): our own water, no texture. inUV is the
   // world position / 8 (texgen); params.y is the time in seconds. A few
@@ -28,7 +64,7 @@ void main()
   if (pc.params.w > 0.5)
   {
     vec2 p = inUV * 8.0;
-    float t = pc.params.y;
+    float t = fr.fogParams.w;
     const vec2 d1 = vec2(0.35, 0.10), d2 = vec2(-0.12, 0.27), d3 = vec2(0.45, 0.42), d4 = vec2(1.10, -0.70);
     float a1 = dot(p, d1) + t * 1.1, a2 = dot(p, d2) - t * 0.9, a3 = dot(p, d3) + t * 1.7, a4 = dot(p, d4) - t * 2.3;
     vec2 g = d1 * (0.50 * cos(a1)) + d2 * (0.50 * cos(a2)) + d3 * (0.25 * cos(a3)) + d4 * (0.10 * cos(a4));
@@ -49,6 +85,6 @@ void main()
   if (at == 3 && !(c.a >= 0.5)) discard;
   if (at == 4 && !(c.a >= 0.25)) discard;
   if (at == 5 && !(c.a >= pc.params.y)) discard;   // material alpha reference
-  c.rgb = mix(pc.fogColor.rgb, c.rgb, inFog);
+  c.rgb = mix(fr.fogColor.rgb, c.rgb, inFog);
   outColor = c;
 }
