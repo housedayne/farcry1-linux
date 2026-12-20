@@ -335,6 +335,17 @@ struct FrameUBO
   float shadowParams[4];   // on, texel size, strength, depth bias
 };
 
+// Per terrain sector with single-pass detail layers (e_terrain_single_pass):
+// the layers' planes, their fade distance and the camera (std140).
+struct TerrainUBO
+{
+  float layerS[3][4];
+  float layerT[3][4];
+  float params[4];   // x: number of layers, y: fade distance (0: none)
+  float camera[4];
+};
+
+
 
 bool CVKRenderer::CreateMeshPipelineLayout()
 {
@@ -344,7 +355,15 @@ bool CVKRenderer::CreateMeshPipelineLayout()
                    m_PhysProps.limits.maxPushConstantsSize, sizeof(MeshPush));
     return false;
   }
-  VkDescriptorSetLayoutBinding b[5]{};
+  VkDescriptorSetLayoutBinding b[7]{};
+  b[5].binding = 5;   // terrain: third single-pass detail layer
+  b[5].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  b[5].descriptorCount = 1;
+  b[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  b[6].binding = 6;   // terrain: the layers' planes and fade (TerrainUBO)
+  b[6].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  b[6].descriptorCount = 1;
+  b[6].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   b[4].binding = 4;
   b[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   b[4].descriptorCount = 1;
@@ -366,7 +385,7 @@ bool CVKRenderer::CreateMeshPipelineLayout()
   b[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
   li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-  li.bindingCount = 5;
+  li.bindingCount = 7;
   li.pBindings = b;
   if (vkCreateDescriptorSetLayout(m_Device, &li, nullptr, &m_MeshSetLayout) != VK_SUCCESS)
     return false;
@@ -1458,22 +1477,77 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   VkImageView shadowView = (m_bShadowsReady && !m_bShadowPass) ? m_ShadowView : m_ShadowDummyView;
   VkDescriptorImageInfo si4{m_ShadowSampler, shadowView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   const bool bShadowBinding = m_ShadowSampler && shadowView;
-  VkWriteDescriptorSet w[5]{};
-  for (int i = 0; i < 5; i++)
+  VkWriteDescriptorSet w[7]{};
+  for (int i = 0; i < 7; i++)
   {
     w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w[i].dstBinding = i;
     w[i].descriptorCount = 1;
-    w[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w[i].descriptorType = (i == 2 || i == 6) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   }
   w[0].pImageInfo = &ii[0];
   w[1].pImageInfo = &ii[1];
   w[2].pBufferInfo = &ub;
   w[3].pImageInfo = &bi3;
   w[4].pImageInfo = &si4;
+  // single-pass terrain detail layers: textures in the element's custom
+  // slots 1..3 (bindings 1, 3 and 5; terrain uses neither lightmap nor bump
+  // map), planes in its data from index 4, 8 values per layer
+  STexPicVK *layerTex[3] = {nullptr, nullptr, nullptr};
+  int nTerrLayers = 0;
+  VkDescriptorBufferInfo tub{m_FrameUBOBuf, m_FrameUBOOff, sizeof(TerrainUBO)};
+  if (texGen && bTerrain && !m_bShadowPass)
+  {
+    TerrainUBO tu;
+    memset(&tu, 0, sizeof(tu));
+    const float *cd = (const float *)re->m_CustomData;
+    for (int t = 0; t < 3; t++)
+    {
+      int bind = re->m_CustomTexBind[t + 1];
+      STexPicVK *lt = bind > 0 ? UsableTexture(m_TexMan->GetByID(bind)) : nullptr;
+      if (!lt)
+        continue;
+      const float *po = cd + 4 + t * 8;
+      layerTex[t] = lt;
+      tu.layerS[t][0] = po[0]; tu.layerS[t][1] = po[1]; tu.layerS[t][2] = po[2];
+      tu.layerT[t][0] = po[4]; tu.layerT[t][1] = po[5]; tu.layerT[t][2] = po[6];
+      nTerrLayers = t + 1;
+    }
+    if (nTerrLayers)
+    {
+      Vec3d cp = GetCamera().GetPos();
+      tu.params[0] = (float)nTerrLayers;
+      tu.params[1] = cd[3];
+      tu.camera[0] = cp.x; tu.camera[1] = cp.y; tu.camera[2] = cp.z;
+      Frame &fr = m_Frames[m_FrameIdx];
+      const VkDeviceSize align = max((VkDeviceSize)256, m_PhysProps.limits.minUniformBufferOffsetAlignment);
+      VkDeviceSize off = (fr.vbUsed + align - 1) & ~(align - 1);
+      if (off + sizeof(tu) <= fr.vb.size)
+      {
+        memcpy((byte *)fr.vb.mapped + off, &tu, sizeof(tu));
+        fr.vbUsed = off + sizeof(tu);
+        tub.offset = off;
+      }
+      else
+        nTerrLayers = 0;
+    }
+  }
+  STexPicVK *l0 = layerTex[0] ? layerTex[0] : (layerTex[1] ? layerTex[1] : layerTex[2]);
+  if (nTerrLayers)
+  {
+    for (int t = 0; t < 3; t++)
+      if (!layerTex[t])
+        layerTex[t] = l0;   // a gap gets weight 0 in the shader anyway
+    ii[1] = {GetSampler(layerTex[0]->m_SamplerFlags), layerTex[0]->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    bi3 = {GetSampler(layerTex[1]->m_SamplerFlags), layerTex[1]->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  }
+  STexPicVK *l2 = nTerrLayers ? layerTex[2] : tex;
+  VkDescriptorImageInfo ii5{GetSampler(l2->m_SamplerFlags), l2->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   if (!bShadowBinding)
     LEAF_EXIT(6);   // shadow resources are created at the first 3D frame
-  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 5, w);
+  w[5].pImageInfo = &ii5;
+  w[6].pBufferInfo = &tub;
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 7, w);
 
   MeshPush pc;
   const Mat4 &vpm = m_bShadowPass ? m_ShadowVP : bNearest ? m_ViewProjNear : m_ViewProj3D;
@@ -1554,6 +1628,8 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   if (water == 2)
     pc.params[3] = 3.0f;   // beach foam: the wave washes in and out (mesh.frag)
+  if (bTerrain && texGen && !bLayer && !water)
+    pc.params[3] = 4.0f;   // terrain sector: base x vertex alpha, then its single-pass layers
   if (bLayer)
   {
     const float *cd = (const float *)re->m_CustomData;
