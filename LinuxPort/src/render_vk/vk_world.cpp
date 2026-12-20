@@ -21,6 +21,8 @@
 #include "CREOcLeaf.h"
 #include <ICryAnimation.h>
 #include <CRESky.h>
+#include <CREScreenProcess.h>
+#include <RendElements/CREScreenCommon.h>
 #include <RendElements/CREClientPoly.h>
 #include <I3DEngine.h>
 #include "mesh_vert.h"
@@ -1497,6 +1499,113 @@ void CVKRenderer::DrawClientPoly(CREClientPoly *re, SShader *ef, SRenderShaderRe
 }
 
 // ---------------------------------------------------------------------------
+// Screen effects (CREScreenProcess, the last list): the gameplay ones, after
+// the D3D9 renderer's low-spec path (D3DScreenRender.cpp, mfDrawLowSpec):
+// CryVision / night vision, the flash bang, colour transfer and screen fades,
+// with the same timers. Blur, glare, motion blur and depth of field are left
+// out for now.
+
+// the flash bang's brightness over its time-out: the cubic through
+// (0, 0, 1, 0.5) the D3D9 renderer uses
+static float FlashBangBrightness(float t)
+{
+  const float p1 = 0.0f, p2 = 0.0f, p3 = 1.0f, p4 = 0.5f;
+  const float t2 = t * t;
+  return ((-p1 * 2.0f + p2 * 5.0f - p3 * 4.0f + p4) / 6.0f) * t2 * t + (p1 + p3 - 2.0f * p2) * t2 +
+         ((-4.0f * p1 + p2 + p3 * 4.0f - p4) / 6.0f) * t + p2;
+}
+
+void CVKRenderer::DrawScreenProcess(CREScreenProcess *re)
+{
+  CScreenVars *v = re->GetVars();
+  if (!v)
+    return;
+  v->m_iNightVisionActive = CRenderer::CV_r_cryvision;
+  const float dt = iTimer->GetFrameTime();
+  Mat4 ortho = Mat4::OrthoOffCenterLH(0, 1, 1, 0, -1, 1);   // 0..1 across the screen, y down
+  const int prevState = m_CurState, prevCull = m_CullMode;
+  STexPicVK *prevTex = m_pCurTex;
+  const bool prevTMU = m_bTMUEnabled;
+  m_CullMode = R_CULL_DISABLE;
+  m_bTMUEnabled = true;
+  m_pCurTex = White3D();
+  auto quad = [&](float r, float g, float b, float a, int state) {
+    if (!m_pCurTex)
+      return;
+    UCol c;
+    c.bcolor[0] = (byte)(255.0f * min(1.0f, max(0.0f, b)));   // B8G8R8A8
+    c.bcolor[1] = (byte)(255.0f * min(1.0f, max(0.0f, g)));
+    c.bcolor[2] = (byte)(255.0f * min(1.0f, max(0.0f, r)));
+    c.bcolor[3] = (byte)(255.0f * min(1.0f, max(0.0f, a)));
+    struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F q[4];
+    const float xy[4][2] = {{0, 0}, {0, 1}, {1, 0}, {1, 1}};
+    for (int i = 0; i < 4; i++)
+    {
+      q[i].xyz = Vec3(xy[i][0], xy[i][1], 0);
+      q[i].color = c;
+      q[i].st[0] = xy[i][0];
+      q[i].st[1] = xy[i][1];
+    }
+    m_CurState = state | GS_NODEPTHTEST;
+    Draw(q, 4, nullptr, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, ortho, 0);
+  };
+
+  // CryVision (heat vision binoculars) and night vision: a cold lift, then a
+  // tint multiplied in
+  if (v->m_iNightVisionActive)
+  {
+    quad(0.0f, 0.2f, 0.3f, 1.0f, GS_BLSRC_ONE | GS_BLDST_ONE);
+    quad(0.4f, 0.6f, 0.8f, 1.0f, GS_BLSRC_DSTCOL | GS_BLDST_SRCCOL);
+  }
+  if (v->m_bColorTransferActive)
+    quad(v->m_pColorTransferColor.r, v->m_pColorTransferColor.g, v->m_pColorTransferColor.b,
+         min(1.0f, v->m_fColorTransferAmount), GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA);
+  // flash bang: white, fading over its time-out
+  if (v->m_bFlashBangActive)
+  {
+    float k = FlashBangBrightness(v->m_fFlashBangTimeOut);
+    quad(k, k, k, 1.0f, GS_BLSRC_ONE | GS_BLDST_ONE);
+    float scale = v->m_fFlashBangTimeScale ? 1.0f / v->m_fFlashBangTimeScale : 1.0f;
+    v->m_fFlashBangTimeOut -= scale * dt;
+    if (v->m_fFlashBangTimeOut <= 0.01f)
+    {
+      v->m_bFlashBangActive = 0;
+      v->m_fFlashBangTimeOut = 1.0f;
+    }
+  }
+  // screen fade (death, level changes): the fade colour over everything,
+  // after its pre-delay; the HUD fades with it
+  if (v->m_bFadeActive)
+  {
+    float sign = v->m_fFadeTime < 0.0f ? -1.0f : 1.0f;
+    if (v->m_fFadeCurrPreTime >= v->m_fFadePreTime)
+    {
+      v->m_fFadeCurrTime -= dt;
+      if (v->m_fFadeCurrTime < 0.0f)
+      {
+        v->m_fFadeCurrTime = 0.0f;
+        v->m_fFadePreTime = 0.0f;
+        v->m_bFadeActive = 0;
+        v->m_fFadeCurrPreTime = 0.0f;
+      }
+    }
+    float step = fabsf(v->m_fFadeTime) > 1e-4f ? v->m_fFadeCurrTime / fabsf(v->m_fFadeTime) : 0.0f;
+    if (sign > 0.0f)
+      step = 1.0f - step;
+    v->m_fFadeCurrPreTime += 1.0f;
+    v->m_pFadeCurrColor.set(v->m_pFadeColor.r, v->m_pFadeColor.g, v->m_pFadeColor.b, step);
+    if (ICVar *hud = iConsole->GetCVar("hud_fadeamount"))
+      hud->Set(1 - step);
+    quad(v->m_pFadeCurrColor.r, v->m_pFadeCurrColor.g, v->m_pFadeCurrColor.b, step,
+         GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA);
+  }
+  m_CurState = prevState;
+  m_CullMode = prevCull;
+  m_pCurTex = prevTex;
+  m_bTMUEnabled = prevTMU;
+}
+
+// ---------------------------------------------------------------------------
 // Sky: the sky box faces around the camera, as CRESky::mfDraw does (pass 0),
 // with no depth test; the sides reach below the horizon by an amount that
 // follows the camera's height above the water.
@@ -1635,6 +1744,12 @@ void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
   {
     case eDATA_OcLeaf:
       DrawLeaf((CREOcLeaf *)re, pShader, pRes, obj);
+      break;
+    case eDATA_ScreenProcess:
+      if (m_bShadowPass)
+        break;
+      DrawScreenProcess((CREScreenProcess *)re);
+      m_n3DDrawn++;
       break;
     case eDATA_ClientPoly:
       if (m_bShadowPass)
