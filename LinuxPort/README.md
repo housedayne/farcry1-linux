@@ -325,11 +325,17 @@ fills every frame) and draws those lists with its own shaders.
   settings, and particles, decals and muzzle flashes (the polygons the game
   hands over during the frame). The first-person weapon is drawn with its
   own camera and depth range, as in D3D9.
-* Stages: 1 textured models (done); 2 terrain and the level's architecture
-  (done; detail layers on the terrain come with lighting); 3 lighting
-  (lightmaps, sun, dynamic lights, normal maps); 4 water, sky, particles,
-  fog (done in a first form; clouds, moving waves and far tree sprites still
-  to come); 5 shadows and post effects; then the upgrades.
+* Lighting: lightmaps on the level's architecture, the sun, ambient and
+  dynamic lights on everything with normals (normal maps where the material
+  has one), terrain detail layers. Sun shadows from one shadow map that
+  follows the camera (vegetation, characters and vehicles cast;
+  e_shadow_maps 0 turns them off). Distant trees stay models out to about the
+  fog distance (e_vegetation_sprites_distance_ratio 8). Screen effects:
+  CryVision, flash bang, colour transfer, fades. r_FSAA 1 smooths edges with
+  a post pass (the HUD stays sharp).
+* Stages: 1 models, 2 terrain and architecture, 3 lighting, 4 sky, water,
+  particles, fog, 5 shadows and screen effects, and anti-aliasing: done.
+  Not drawn yet: blur, glare, motion blur and depth of field; ray tracing.
 
 `FC_VK_DEBUG=1` prints per-frame counts of render items and draws;
 `FC_VK_DEBUG=2` also lists, every 300 frames, each material drawn with its

@@ -26,6 +26,8 @@
 #include <RendElements/CREClientPoly.h>
 #include <I3DEngine.h>
 #include "mesh_vert.h"
+#include "post_vert.h"
+#include "aa_frag.h"
 #include "mesh_frag.h"
 
 using vk::Mat4;
@@ -828,6 +830,193 @@ bool CVKRenderer::ShadowPass(int rl)
   }
   m_bShadowMapRead = true;
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Edge smoothing (r_FSAA 1): after the 3D scene and its screen effects, the
+// frame is copied aside and drawn back through aa.frag; the HUD comes after,
+// sharp. The copy is remade when the window size changes.
+
+void CVKRenderer::DestroyAA()
+{
+  if (!m_Device)
+    return;
+  if (m_AAPipe) vkDestroyPipeline(m_Device, m_AAPipe, nullptr);
+  if (m_AALayout) vkDestroyPipelineLayout(m_Device, m_AALayout, nullptr);
+  if (m_AAVS) vkDestroyShaderModule(m_Device, m_AAVS, nullptr);
+  if (m_AAFS) vkDestroyShaderModule(m_Device, m_AAFS, nullptr);
+  if (m_AAView) vkDestroyImageView(m_Device, m_AAView, nullptr);
+  if (m_AAImg) vkDestroyImage(m_Device, m_AAImg, nullptr);
+  if (m_AAMem) vkFreeMemory(m_Device, m_AAMem, nullptr);
+  m_AAPipe = VK_NULL_HANDLE; m_AALayout = VK_NULL_HANDLE; m_AAVS = m_AAFS = VK_NULL_HANDLE;
+  m_AAView = VK_NULL_HANDLE; m_AAImg = VK_NULL_HANDLE; m_AAMem = VK_NULL_HANDLE;
+  m_AAExtent = {0, 0};
+}
+
+static void ColorBarrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA, VkAccessFlags dstA,
+                         VkPipelineStageFlags srcS, VkPipelineStageFlags dstS)
+{
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout = from;
+  b.newLayout = to;
+  b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  b.image = img;
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  b.srcAccessMask = srcA;
+  b.dstAccessMask = dstA;
+  vkCmdPipelineBarrier(cmd, srcS, dstS, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+void CVKRenderer::AAPass()
+{
+  if (!CRenderer::CV_r_fsaa || !m_bSwapCopy || m_bAAFailed || !m_bRendering)
+    return;
+  Frame &f = m_Frames[m_FrameIdx];
+  VkCommandBuffer cmd = f.cmd;
+  // the pipeline, once
+  if (!m_AAPipe)
+  {
+    m_bAAFailed = true;
+    VkPushConstantRange pr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount = 1;
+    pi.pSetLayouts = &m_SetLayout;
+    pi.pushConstantRangeCount = 1;
+    pi.pPushConstantRanges = &pr;
+    if (vkCreatePipelineLayout(m_Device, &pi, nullptr, &m_AALayout) != VK_SUCCESS)
+      return;
+    VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    si.codeSize = sizeof(post_vert_spv);
+    si.pCode = post_vert_spv;
+    if (vkCreateShaderModule(m_Device, &si, nullptr, &m_AAVS) != VK_SUCCESS)
+      return;
+    si.codeSize = sizeof(aa_frag_spv);
+    si.pCode = aa_frag_spv;
+    if (vkCreateShaderModule(m_Device, &si, nullptr, &m_AAFS) != VK_SUCCESS)
+      return;
+    VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = m_AAVS; st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = m_AAFS; st[1].pName = "main";
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState ba{};
+    ba.colorWriteMask = 0xf;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1;
+    cb.pAttachments = &ba;
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dy.dynamicStateCount = 2;
+    dy.pDynamicStates = dyn;
+    VkPipelineRenderingCreateInfo rci{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    rci.colorAttachmentCount = 1;
+    rci.pColorAttachmentFormats = &m_SwapFormat;
+    rci.depthAttachmentFormat = m_DepthFormat;
+    VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gi.pNext = &rci;
+    gi.stageCount = 2;
+    gi.pStages = st;
+    gi.pVertexInputState = &vi;
+    gi.pInputAssemblyState = &ia;
+    gi.pViewportState = &vp;
+    gi.pRasterizationState = &rs;
+    gi.pMultisampleState = &ms;
+    gi.pDepthStencilState = &ds;
+    gi.pColorBlendState = &cb;
+    gi.pDynamicState = &dy;
+    gi.layout = m_AALayout;
+    if (vkCreateGraphicsPipelines(m_Device, VK_NULL_HANDLE, 1, &gi, nullptr, &m_AAPipe) != VK_SUCCESS)
+      return;
+    m_bAAFailed = false;
+  }
+  // the copy target, at the window's size
+  if (m_AAExtent.width != m_SwapExtent.width || m_AAExtent.height != m_SwapExtent.height)
+  {
+    if (m_AAView) vkDestroyImageView(m_Device, m_AAView, nullptr);
+    if (m_AAImg) vkDestroyImage(m_Device, m_AAImg, nullptr);
+    if (m_AAMem) vkFreeMemory(m_Device, m_AAMem, nullptr);
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ii.imageType = VK_IMAGE_TYPE_2D;
+    ii.format = m_SwapFormat;
+    ii.extent = {m_SwapExtent.width, m_SwapExtent.height, 1};
+    ii.mipLevels = ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT;
+    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    VkMemoryRequirements mr;
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    if (vkCreateImage(m_Device, &ii, nullptr, &m_AAImg) != VK_SUCCESS)
+    {
+      m_bAAFailed = true;
+      return;
+    }
+    vkGetImageMemoryRequirements(m_Device, m_AAImg, &mr);
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = FindMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(m_Device, &ai, nullptr, &m_AAMem) != VK_SUCCESS || vkBindImageMemory(m_Device, m_AAImg, m_AAMem, 0) != VK_SUCCESS)
+    {
+      m_bAAFailed = true;
+      return;
+    }
+    vci.image = m_AAImg;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = m_SwapFormat;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(m_Device, &vci, nullptr, &m_AAView) != VK_SUCCESS)
+    {
+      m_bAAFailed = true;
+      return;
+    }
+    m_AAExtent = m_SwapExtent;
+  }
+  // copy the frame aside
+  EndRendering();
+  VkImage swapImg = m_SwapImages[m_ImageIdx];
+  ColorBarrier(cmd, swapImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  ColorBarrier(cmd, m_AAImg, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  VkImageCopy rg{};
+  rg.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  rg.dstSubresource = rg.srcSubresource;
+  rg.extent = {m_SwapExtent.width, m_SwapExtent.height, 1};
+  vkCmdCopyImage(cmd, swapImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_AAImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+  ColorBarrier(cmd, m_AAImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  ColorBarrier(cmd, swapImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+               VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+  // and draw it back smoothed
+  BeginRendering(false);
+  VkViewport vpt{0, 0, (float)m_SwapExtent.width, (float)m_SwapExtent.height, 0, 1};
+  VkRect2D sc{{0, 0}, m_SwapExtent};
+  vkCmdSetViewport(cmd, 0, 1, &vpt);
+  vkCmdSetScissor(cmd, 0, 1, &sc);
+  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_AAPipe);
+  VkDescriptorImageInfo ii{GetSampler(VKS_CLAMP | VKS_NOMIPS), m_AAView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstBinding = 0;
+  w.descriptorCount = 1;
+  w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  w.pImageInfo = &ii;
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_AALayout, 0, 1, &w);
+  float texel[4] = {1.0f / m_SwapExtent.width, 1.0f / m_SwapExtent.height, 0, 0};
+  vkCmdPushConstants(cmd, m_AALayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(texel), texel);
+  vkCmdDraw(cmd, 3, 1, 0, 0);
+  ApplyDynamicState(cmd);   // back to the renderer's own viewport and state
 }
 
 // The frame's fog, time and lights, in the frame's ring buffer for the mesh
@@ -1823,6 +2012,7 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
       for (int i = nums; i < nume; i++)
         DrawRenderItem(&SRendItem::m_RendItems[list][i]);
     }
+    AAPass();
   }
   static const bool s_bDebug = getenv("FC_VK_DEBUG") != nullptr;
   if (s_bDebug && rl == 1 && (m_nFrame % 50) == 0)

@@ -112,7 +112,7 @@ set(VK_SHADER_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/render_vk/shaders)
 set(VK_SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/render_vk_shaders)
 file(MAKE_DIRECTORY ${VK_SHADER_OUT})
 set(VK_SHADER_HEADERS)
-foreach(shader ui.vert ui.frag mesh.vert mesh.frag)
+foreach(shader ui.vert ui.frag mesh.vert mesh.frag post.vert aa.frag)
   string(REPLACE "." "_" var ${shader})
   add_custom_command(
     OUTPUT ${VK_SHADER_OUT}/${var}.h

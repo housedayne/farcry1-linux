@@ -447,6 +447,7 @@ bool CVKRenderer::CreateSwapchain()
   ci.imageArrayLayers = 1;
   ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                   (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+  m_bSwapCopy = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
@@ -640,6 +641,7 @@ void CVKRenderer::ShutDown(bool bReInit)
   if (m_SetLayout) vkDestroyDescriptorSetLayout(m_Device, m_SetLayout, nullptr);
   if (m_MeshSetLayout) vkDestroyDescriptorSetLayout(m_Device, m_MeshSetLayout, nullptr);
   DestroyShadowMaps();
+  DestroyAA();
 
   for (int i = 0; i < FRAMES; i++)
   {

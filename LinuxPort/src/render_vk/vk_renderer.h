@@ -345,7 +345,19 @@ private:
   vk::Mat4 m_ShadowVP;
   bool CreateShadowMaps();
   void DestroyShadowMaps();
-  bool ShadowPass(int rl);   // sky faces: no wrap-around at their edges
+  bool ShadowPass(int rl);
+  // Edge smoothing after the 3D scene (r_FSAA), vk_world.cpp
+  VkImage m_AAImg = VK_NULL_HANDLE;
+  VkDeviceMemory m_AAMem = VK_NULL_HANDLE;
+  VkImageView m_AAView = VK_NULL_HANDLE;
+  VkExtent2D m_AAExtent{0, 0};
+  VkPipelineLayout m_AALayout = VK_NULL_HANDLE;
+  VkPipeline m_AAPipe = VK_NULL_HANDLE;
+  VkShaderModule m_AAVS = VK_NULL_HANDLE, m_AAFS = VK_NULL_HANDLE;
+  bool m_bSwapCopy = false;   // swapchain images can be copied from
+  bool m_bAAFailed = false;
+  void AAPass();
+  void DestroyAA();   // sky faces: no wrap-around at their edges
   int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)
