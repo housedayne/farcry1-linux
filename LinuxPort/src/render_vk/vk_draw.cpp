@@ -315,7 +315,7 @@ void CVKRenderer::Draw(const struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F *pVerts, int 
   }
   if (!tp)
     return;   // nothing to sample yet (default textures not loaded)
-  int sflags = tp->m_SamplerFlags;
+  int sflags = tp->m_SamplerFlags | (m_bForceClamp ? VKS_CLAMP : 0);
   if (m_bFontMode)
     sflags = (sflags & VKS_CLAMP) | VKS_NOMIPS | (m_FontFilter == FILTER_NONE ? VKS_POINT : 0);
   VkDescriptorImageInfo ii{GetSampler(sflags), tp->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};

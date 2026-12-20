@@ -1020,6 +1020,7 @@ void CVKRenderer::DrawSky(CRESky *re, SShader *ef)
   m_CurState = GS_NODEPTHTEST | (re->m_fAlpha < 1.f ? (GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA) : 0);
   m_CullMode = R_CULL_DISABLE;
   m_bTMUEnabled = true;
+  m_bForceClamp = true;
   UCol c;
   c.bcolor[0] = c.bcolor[1] = c.bcolor[2] = 255;
   c.bcolor[3] = (byte)(255.f * min(1.0f, max(0.0f, re->m_fAlpha)));
@@ -1060,6 +1061,7 @@ void CVKRenderer::DrawSky(CRESky *re, SShader *ef)
     const float p[6][3] = {{S, -S, S}, {S, S, S}, {S, -S, -P}, {S, S, -P}, {S, -S, -D}, {S, S, -D}};
     face(ef->m_Sky->m_SkyBox[0], p, tSide2, 6);
   }
+  m_bForceClamp = false;
   m_CurState = prevState;
   m_CullMode = prevCull;
   m_pCurTex = prevTex;

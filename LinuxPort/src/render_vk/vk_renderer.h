@@ -328,6 +328,7 @@ private:
   vk::Mat4 m_View3D, m_Proj3D, m_ViewProj3D, m_ViewProjNear;
   std::unordered_set<CCObject *> m_Skinned;   // characters skinned this frame
   int m_SkinnedFrame = -1;
+  bool m_bForceClamp = false;   // sky faces: no wrap-around at their edges
   int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)
