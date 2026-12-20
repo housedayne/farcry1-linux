@@ -564,12 +564,9 @@ STexPicVK *CVKRenderer::NamedTexture(const char *name, SShader *pShader)
   auto it = m_ResTextures.find(key);
   if (it == m_ResTextures.end())
   {
+    // Kept even if its image is not in yet: it may still be loading, and
+    // UsableTexture checks again every frame (as for material textures).
     STexPic *tp = m_cEF.mfLoadResourceTexture(name, "Textures/", 0, 0, eTT_Base, pShader, nullptr);
-    if (tp && !tp->IsTextureLoaded())
-    {
-      tp->Release(false);
-      tp = nullptr;
-    }
     it = m_ResTextures.emplace(key, tp).first;
   }
   return UsableTexture(it->second);
@@ -714,10 +711,12 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   int water = 0;   // 1 surface, 2 beach foam
   {
     const char *nm = pShader->m_Name.c_str();
-    if (strstr(nm, "beach") || strstr(nm, "Beach"))
+    // Only the water shaders (terrainwater*, ocean*): a plant such as
+    // "s_beachbush" must not count.
+    const bool bWaterShader = strstr(nm, "water") || strstr(nm, "Water") || strstr(nm, "ocean") || strstr(nm, "Ocean");
+    if (bWaterShader && (strstr(nm, "beach") || strstr(nm, "Beach")))
       water = 2;
-    else if ((strstr(nm, "water") || strstr(nm, "Water") || strstr(nm, "ocean") || strstr(nm, "Ocean")) &&
-             !(strstr(nm, "bottom") || strstr(nm, "Bottom")))
+    else if (bWaterShader && !(strstr(nm, "bottom") || strstr(nm, "Bottom")))
       water = 1;
   }
   if (water)
