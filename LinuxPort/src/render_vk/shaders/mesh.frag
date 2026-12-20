@@ -6,6 +6,7 @@
 layout(set = 0, binding = 0) uniform sampler2D diffuseTex;
 layout(set = 0, binding = 1) uniform sampler2D lightmapTex;
 layout(set = 0, binding = 3) uniform sampler2D bumpTex;
+layout(set = 0, binding = 4) uniform sampler2DShadow shadowMap;
 
 layout(location = 0) in vec4 inColor;
 layout(location = 1) in vec2 inUV;
@@ -15,6 +16,29 @@ layout(location = 4) in vec3 inWorldN;
 layout(location = 5) in vec2 inLMUV;
 layout(location = 6) in vec3 inWorldT;
 layout(location = 7) in vec3 inWorldB;
+
+// Sun visibility from the shadow map: 1 lit, 0 shadowed; four filtered
+// taps, faded out towards the edge of the covered area.
+float SunVisibility()
+{
+  if (fr.shadowParams.x < 0.5)
+    return 1.0;
+  vec4 p = fr.shadowVP * vec4(inWorldPos, 1.0);
+  vec3 ndc = p.xyz / p.w;
+  vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0 || ndc.z >= 1.0)
+    return 1.0;
+  float t = fr.shadowParams.y;
+  float z = ndc.z - fr.shadowParams.w;
+  float v = 0.25 * (texture(shadowMap, vec3(uv + vec2(-0.5, -0.5) * t, z)) +
+                    texture(shadowMap, vec3(uv + vec2( 0.5, -0.5) * t, z)) +
+                    texture(shadowMap, vec3(uv + vec2(-0.5,  0.5) * t, z)) +
+                    texture(shadowMap, vec3(uv + vec2( 0.5,  0.5) * t, z)));
+  float edge = smoothstep(0.0, 0.08, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
+  return mix(1.0, v, edge);
+}
+
+float g_SunVis = 1.0;
 
 // Ambient plus the lights in the object's mask: directional lights (the sun)
 // by the angle of the surface, point lights also fading out to their radius.
@@ -30,7 +54,10 @@ vec3 Lighting(vec3 n)
     vec3 l;
     float att = 1.0;
     if (lp.w <= 0.0)
+    {
       l = lp.xyz;
+      att = g_SunVis;
+    }
     else
     {
       vec3 d = lp.xyz - inWorldPos;
@@ -64,6 +91,9 @@ void main()
   else
     c = texture(diffuseTex, inUV) * inColor;
   int lightMode = int(pc.light.x + 0.5);
+  bool receives = (int(pc.ambient.w + 0.5) & 2) != 0;
+  if (receives)
+    g_SunVis = SunVisibility();
   if (lightMode == 2)
     c.rgb *= texture(lightmapTex, inLMUV).rgb * pc.light.w;
   else if (lightMode == 1)
@@ -73,7 +103,7 @@ void main()
     {
       vec3 n = inWorldN / nl;
       // normal map (ambient.w = 1): tangent-space normal, 0..1 -> -1..1
-      if (pc.ambient.w > 0.5 && length(inWorldT) > 1e-4 && length(inWorldB) > 1e-4)
+      if ((int(pc.ambient.w + 0.5) & 1) != 0 && length(inWorldT) > 1e-4 && length(inWorldB) > 1e-4)
       {
         vec3 tn = texture(bumpTex, inUV).xyz * 2.0 - 1.0;
         vec3 pn = normalize(inWorldT) * tn.x + normalize(inWorldB) * tn.y + n * tn.z;
@@ -124,6 +154,10 @@ void main()
   if (at == 3 && !(c.a >= 0.5)) discard;
   if (at == 4 && !(c.a >= 0.25)) discard;
   if (at == 5 && !(c.a >= pc.params.y)) discard;   // material alpha reference
+  // ground and lightmapped surfaces: their lighting is baked, so a shadow
+  // from a moving or growing caster takes away part of what is there
+  if (receives && lightMode != 1)
+    c.rgb *= mix(1.0 - fr.shadowParams.z, 1.0, g_SunVis);
   c.rgb = mix(fr.fogColor.rgb, c.rgb, inFog);
   outColor = c;
 }

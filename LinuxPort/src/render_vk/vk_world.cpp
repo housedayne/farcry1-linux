@@ -327,6 +327,8 @@ struct FrameUBO
   float fogParams[4];   // start, end, unused, time
   float lightPos[32][4];   // xyz, radius (0: directional, xyz = direction towards the light)
   float lightColor[32][4];
+  float shadowVP[16];      // world -> sun shadow map clip space
+  float shadowParams[4];   // on, texel size, strength, depth bias
 };
 
 
@@ -338,7 +340,11 @@ bool CVKRenderer::CreateMeshPipelineLayout()
                    m_PhysProps.limits.maxPushConstantsSize, sizeof(MeshPush));
     return false;
   }
-  VkDescriptorSetLayoutBinding b[4]{};
+  VkDescriptorSetLayoutBinding b[5]{};
+  b[4].binding = 4;
+  b[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  b[4].descriptorCount = 1;
+  b[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   b[3].binding = 3;
   b[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   b[3].descriptorCount = 1;
@@ -356,7 +362,7 @@ bool CVKRenderer::CreateMeshPipelineLayout()
   b[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
   li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-  li.bindingCount = 4;
+  li.bindingCount = 5;
   li.pBindings = b;
   if (vkCreateDescriptorSetLayout(m_Device, &li, nullptr, &m_MeshSetLayout) != VK_SUCCESS)
     return false;
@@ -393,12 +399,12 @@ bool CVKRenderer::CreateMeshPipelineLayout()
 
 // One pipeline per vertex format and blend/colour-mask state; depth, culling
 // and topology (within the triangle class) are dynamic.
-VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, int lmStride, bool bTangents)
+VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, int lmStride, bool bTangents, bool bShadow)
 {
   if (!m_MeshLayout && !CreateMeshPipelineLayout())
     return VK_NULL_HANDLE;
   uint64_t key = (uint64_t)vf | ((uint64_t)blendBits << 8) | ((uint64_t)colorMask << 24) | ((uint64_t)lmStride << 32) |
-                 ((uint64_t)(bTangents ? 1 : 0) << 48);
+                 ((uint64_t)(bTangents ? 1 : 0) << 48) | ((uint64_t)(bShadow ? 1 : 0) << 49);
   auto it = m_MeshPipelines.find(key);
   if (it != m_MeshPipelines.end())
     return it->second;
@@ -481,6 +487,12 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, in
   VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
   rs.polygonMode = VK_POLYGON_MODE_FILL;
   rs.lineWidth = 1.0f;
+  if (bShadow)
+  {
+    rs.depthBiasEnable = VK_TRUE;
+    rs.depthBiasConstantFactor = 2.0f;
+    rs.depthBiasSlopeFactor = 2.5f;
+  }
 
   VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
   ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -522,9 +534,11 @@ VkPipeline CVKRenderer::GetMeshPipeline(int vf, int blendBits, int colorMask, in
   dy.pDynamicStates = dyn;
 
   VkPipelineRenderingCreateInfo rci{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-  rci.colorAttachmentCount = 1;
-  rci.pColorAttachmentFormats = &m_SwapFormat;
-  rci.depthAttachmentFormat = m_DepthFormat;
+  rci.colorAttachmentCount = bShadow ? 0 : 1;
+  rci.pColorAttachmentFormats = bShadow ? nullptr : &m_SwapFormat;
+  rci.depthAttachmentFormat = bShadow ? VK_FORMAT_D32_SFLOAT : m_DepthFormat;
+  if (bShadow)
+    cb.attachmentCount = 0;
 
   VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   gi.pNext = &rci;
@@ -606,6 +620,214 @@ STexPicVK *CVKRenderer::ResTexture(SRenderShaderResources *pRes, int slot, SShad
   return UsableTexture(it->second);
 }
 
+// ---------------------------------------------------------------------------
+// Sun shadows. One 2048x2048 depth map covers the area around the camera,
+// seen from the sun; vegetation, characters and vehicles cast into it
+// (terrain and lightmapped architecture have their shadows baked in), and
+// the mesh shader darkens what it hides from the sun. e_shadow_maps 0 turns
+// it off, as it does the D3D9 renderer's object shadows.
+
+static const int SHADOW_SIZE = 2048;
+static const float SHADOW_RANGE = 90.0f;   // half width of the covered area, metres
+
+static bool CreateDepthImage(CVKRenderer *r, VkDevice dev, int size, VkImage &img, VkDeviceMemory &mem, VkImageView &view,
+                             uint32_t (CVKRenderer::*findType)(uint32_t, VkMemoryPropertyFlags))
+{
+  VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ii.imageType = VK_IMAGE_TYPE_2D;
+  ii.format = VK_FORMAT_D32_SFLOAT;
+  ii.extent = {(uint32_t)size, (uint32_t)size, 1};
+  ii.mipLevels = 1;
+  ii.arrayLayers = 1;
+  ii.samples = VK_SAMPLE_COUNT_1_BIT;
+  ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ii.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  if (vkCreateImage(dev, &ii, nullptr, &img) != VK_SUCCESS)
+    return false;
+  VkMemoryRequirements mr;
+  vkGetImageMemoryRequirements(dev, img, &mr);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = mr.size;
+  ai.memoryTypeIndex = (r->*findType)(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  if (vkAllocateMemory(dev, &ai, nullptr, &mem) != VK_SUCCESS || vkBindImageMemory(dev, img, mem, 0) != VK_SUCCESS)
+    return false;
+  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vi.image = img;
+  vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  vi.format = VK_FORMAT_D32_SFLOAT;
+  vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+  return vkCreateImageView(dev, &vi, nullptr, &view) == VK_SUCCESS;
+}
+
+static void DepthBarrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImageLayout to)
+{
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout = from;
+  b.newLayout = to;
+  b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  b.image = img;
+  b.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+  b.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+bool CVKRenderer::CreateShadowMaps()
+{
+  m_bShadowInit = true;
+  if (!CreateDepthImage(this, m_Device, SHADOW_SIZE, m_ShadowImg, m_ShadowMem, m_ShadowView, &CVKRenderer::FindMemoryType) ||
+      !CreateDepthImage(this, m_Device, 1, m_ShadowDummyImg, m_ShadowDummyMem, m_ShadowDummyView, &CVKRenderer::FindMemoryType))
+  {
+    iLog->LogError("Vulkan renderer: no shadow map (D32 depth images not available)");
+    return false;
+  }
+  VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+  si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+  si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+  si.compareEnable = VK_TRUE;
+  si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+  si.maxLod = 0.0f;
+  if (vkCreateSampler(m_Device, &si, nullptr, &m_ShadowSampler) != VK_SUCCESS)
+    return false;
+  // both start readable; the stand-in is cleared to "nothing in front"
+  VkCommandBuffer cmd = m_Frames[m_FrameIdx].cmd;
+  DepthBarrier(cmd, m_ShadowImg, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  DepthBarrier(cmd, m_ShadowDummyImg, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  VkClearDepthStencilValue one{1.0f, 0};
+  VkImageSubresourceRange rng{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+  vkCmdClearDepthStencilImage(cmd, m_ShadowDummyImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &one, 1, &rng);
+  DepthBarrier(cmd, m_ShadowDummyImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  m_bShadowsReady = true;
+  return true;
+}
+
+void CVKRenderer::DestroyShadowMaps()
+{
+  if (!m_Device)
+    return;
+  if (m_ShadowSampler) vkDestroySampler(m_Device, m_ShadowSampler, nullptr);
+  if (m_ShadowView) vkDestroyImageView(m_Device, m_ShadowView, nullptr);
+  if (m_ShadowImg) vkDestroyImage(m_Device, m_ShadowImg, nullptr);
+  if (m_ShadowMem) vkFreeMemory(m_Device, m_ShadowMem, nullptr);
+  if (m_ShadowDummyView) vkDestroyImageView(m_Device, m_ShadowDummyView, nullptr);
+  if (m_ShadowDummyImg) vkDestroyImage(m_Device, m_ShadowDummyImg, nullptr);
+  if (m_ShadowDummyMem) vkFreeMemory(m_Device, m_ShadowDummyMem, nullptr);
+  m_ShadowSampler = VK_NULL_HANDLE;
+  m_ShadowView = m_ShadowDummyView = VK_NULL_HANDLE;
+  m_ShadowImg = m_ShadowDummyImg = VK_NULL_HANDLE;
+  m_ShadowMem = m_ShadowDummyMem = VK_NULL_HANDLE;
+  m_bShadowsReady = false;
+}
+
+// Renders the shadow casters of this frame's lists into the shadow map, with
+// the main pass paused. Returns whether the map holds this frame's shadows.
+bool CVKRenderer::ShadowPass(int rl)
+{
+  m_bShadowMapRead = false;
+  // the maps (and the stand-in every mesh draw binds) are made once, with
+  // the main pass paused: clears and layout changes cannot run inside it
+  if (!m_bShadowInit)
+  {
+    const bool bWas = m_bRendering;
+    EndRendering();
+    CreateShadowMaps();
+    if (bWas)
+    {
+      BeginRendering(false);
+      ApplyDynamicState(m_Frames[m_FrameIdx].cmd);
+    }
+  }
+  if (!m_bShadowsReady)
+    return false;
+  if (ICVar *cv = iConsole->GetCVar("e_shadow_maps"))
+    if (!cv->GetIVal())
+      return false;
+  // the sun: the directional light of this frame's list
+  const Vec3d cam = GetCamera().GetPos();
+  Vec3d sunDir(0, 0, 0);
+  TArray<CDLight *> &lights = m_RP.m_DLights[SRendItem::m_RecurseLevel];
+  for (int i = 0; i < lights.Num(); i++)
+    if (lights[i] && (lights[i]->m_Flags & DLF_SUN))
+    {
+      sunDir = lights[i]->m_Origin - cam;
+      break;
+    }
+  float len = sunDir.Length();
+  if (len < 1e-3f)
+    return false;
+  sunDir /= len;
+  if (sunDir.z < 0.05f)
+    return false;   // sun at or below the horizon: nothing to cast
+
+  // sun view: looking from above the camera along the sun direction; snapped
+  // to whole texels so the shadows do not shimmer as the camera moves
+  Vec3d up = fabsf(sunDir.z) > 0.99f ? Vec3d(1, 0, 0) : Vec3d(0, 0, 1);
+  Vec3d zax = sunDir;
+  Vec3d xax = up.Cross(zax); xax.Normalize();
+  Vec3d yax = zax.Cross(xax);
+  const float texel = 2.0f * SHADOW_RANGE / SHADOW_SIZE;
+  float cx = cam.Dot(xax), cy = cam.Dot(yax);
+  cx = floorf(cx / texel) * texel;
+  cy = floorf(cy / texel) * texel;
+  const float depth = 400.0f;
+  Mat4 view = Mat4::Identity();
+  view.m[0] = xax.x; view.m[1] = yax.x; view.m[2] = zax.x;
+  view.m[4] = xax.y; view.m[5] = yax.y; view.m[6] = zax.y;
+  view.m[8] = xax.z; view.m[9] = yax.z; view.m[10] = zax.z;
+  view.m[12] = -cx; view.m[13] = -cy; view.m[14] = -(cam.Dot(zax) + depth * 0.5f);
+  Mat4 proj = Mat4::OrthoOffCenterRH(-SHADOW_RANGE, SHADOW_RANGE, -SHADOW_RANGE, SHADOW_RANGE, 0.0f, depth);
+  m_ShadowVP = view * proj;
+
+  Frame &f = m_Frames[m_FrameIdx];
+  VkCommandBuffer cmd = f.cmd;
+  const bool bWasRendering = m_bRendering;
+  EndRendering();
+  DepthBarrier(cmd, m_ShadowImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+  VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  da.imageView = m_ShadowView;
+  da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  da.clearValue.depthStencil = {1.0f, 0};
+  VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+  ri.renderArea = {{0, 0}, {(uint32_t)SHADOW_SIZE, (uint32_t)SHADOW_SIZE}};
+  ri.layerCount = 1;
+  ri.pDepthAttachment = &da;
+  vkCmdBeginRendering(cmd, &ri);
+  m_bRendering = true;
+  VkViewport vp{0, (float)SHADOW_SIZE, (float)SHADOW_SIZE, -(float)SHADOW_SIZE, 0.0f, 1.0f};
+  VkRect2D sc{{0, 0}, {(uint32_t)SHADOW_SIZE, (uint32_t)SHADOW_SIZE}};
+  const int saveVX = m_VX, saveVY = m_VY, saveVW = m_VWidth, saveVH = m_VHeight;
+  m_VX = 0; m_VY = 0; m_VWidth = SHADOW_SIZE; m_VHeight = SHADOW_SIZE;
+  vkCmdSetViewport(cmd, 0, 1, &vp);
+  vkCmdSetScissor(cmd, 0, 1, &sc);
+
+  m_bShadowPass = true;
+  static const int lists[] = {EFSLIST_GENERAL_ID, EFSLIST_UNSORTED_ID};
+  for (int list : lists)
+  {
+    int nums = SRendItem::m_StartRI[rl - 1][list];
+    int nume = SRendItem::m_RendItems[list].Num();
+    for (int i = nums; i < nume; i++)
+      DrawRenderItem(&SRendItem::m_RendItems[list][i]);
+  }
+  m_bShadowPass = false;
+
+  vkCmdEndRendering(cmd);
+  m_bRendering = false;
+  DepthBarrier(cmd, m_ShadowImg, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  m_VX = saveVX; m_VY = saveVY; m_VWidth = saveVW; m_VHeight = saveVH;
+  if (bWasRendering)
+  {
+    BeginRendering(false);
+    ApplyDynamicState(cmd);
+  }
+  m_bShadowMapRead = true;
+  return true;
+}
+
 // The frame's fog, time and lights, in the frame's ring buffer for the mesh
 // shaders. Lights are the engine's light list for the main view; objects
 // pick theirs through m_DynLMMask (bit i: m_RP.m_DLights[1][i]).
@@ -660,6 +882,11 @@ bool CVKRenderer::UploadFrameData()
     u.lightColor[n][3] = 1.0f;
     n++;
   }
+  memcpy(u.shadowVP, m_ShadowVP.m, sizeof(u.shadowVP));
+  u.shadowParams[0] = m_bShadowMapRead ? 1.0f : 0.0f;
+  u.shadowParams[1] = 1.0f / SHADOW_SIZE;
+  u.shadowParams[2] = 0.45f;   // how much of the light a shadow takes away
+  u.shadowParams[3] = 0.0015f;
   memcpy((byte *)f.vb.mapped + off, &u, sizeof(u));
   f.vbUsed = off + sizeof(u);
   m_FrameUBOBuf = f.vb.buf;
@@ -789,15 +1016,10 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     LEAF_EXIT(9);
   m_RP.m_pRE = re;
   SkinObject(re, obj);
-  // the tangent stream carries the normals used for lighting; only meshes
-  // that have one in their source data can give it
-  int nUpdFlags = 0;
-  if (re->m_pBuffer)
-  {
-    CLeafBuffer *src = re->m_pBuffer->GetVertexContainer();
-    if (src && src->m_pSecVertBuffer && src->m_pSecVertBuffer->m_VS[VSF_TANGENTS].m_VData)
-      nUpdFlags = SHPF_TANGENTS;
-  }
+  // Normals for lighting come from the mesh's source tangents (below), read
+  // as they are: asking the engine for a tangent stream (SHPF_TANGENTS) makes
+  // it build a new one every frame, which leaked memory.
+  const int nUpdFlags = 0;
   if (!re->mfCheckUpdate(pShader->m_VertexFormatId, nUpdFlags))
     LEAF_EXIT(10);
   CLeafBuffer *vlb = lb->GetVertexContainer();
@@ -915,10 +1137,32 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     else
       lmData = nullptr, lmStride = 0;
   }
-  const bool bTangents = vb->m_VS[VSF_TANGENTS].m_VData != nullptr;
+  // the source copy of the tangents (tangent, binormal, normal per vertex),
+  // in the same vertex order as the mesh's buffer
+  const void *tangData = nullptr;
+  VkDeviceSize tangBytes = 0;
+  {
+    CLeafBuffer *src = lb->GetVertexContainer();
+    if (src && src->m_pSecVertBuffer && src->m_pSecVertBuffer->m_VS[VSF_TANGENTS].m_VData && src->m_SecVertCount >= vb->m_NumVerts)
+    {
+      tangData = src->m_pSecVertBuffer->m_VS[VSF_TANGENTS].m_VData;
+      tangBytes = (VkDeviceSize)src->m_SecVertCount * sizeof(SPipTangents);
+    }
+  }
+  const bool bTangents = tangData != nullptr;
   if (!lightMode && !water && !bTerrain && obj && (bTangents || gBufInfoTable[vf].OffsNormal))
     lightMode = 1;
-  VkPipeline pipe = GetMeshPipeline(vf, blend, cmask, lmStride, bTangents);
+  // Shadow pass: only casters (vegetation, characters, vehicles): not the
+  // terrain, water, terrain layers, lightmapped architecture (its shadows are
+  // baked), blended surfaces or the first-person weapon.
+  if (m_bShadowPass)
+  {
+    if (water || bTerrain || bLayer || lightMode == 2 || blend || !obj || (obj->m_ObjFlags & FOB_NEAREST) ||
+        (obj->m_nLMId > 0))
+      return;
+  }
+  VkPipeline pipe = m_bShadowPass ? GetMeshPipeline(vf, 0, 0, lmStride, bTangents, true)
+                                  : GetMeshPipeline(vf, blend, cmask, lmStride, bTangents);
   if (!pipe)
     LEAF_EXIT(6);
 
@@ -978,7 +1222,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
 
   int savedState = m_CurState, savedCull = m_CullMode;
   m_CurState = st;
-  m_CullMode = (water || (pShader && pShader->m_eCull == eCULL_None)) ? R_CULL_DISABLE :
+  m_CullMode = (m_bShadowPass || water || (pShader && pShader->m_eCull == eCULL_None)) ? R_CULL_DISABLE :
                (pShader && pShader->m_eCull == eCULL_Front) ? R_CULL_FRONT : R_CULL_BACK;
   ApplyDynamicState(cmd);
   // The D3D9 renderer culls clockwise triangles for "back" (D3DCULL_CW), so
@@ -1010,8 +1254,12 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   STexPicVK *bumpTex = (lightMode == 1 && bTangents) ? ResTexture(pRes, EFTT_BUMP, pShader) : nullptr;
   STexPicVK *bumpBind = bumpTex ? bumpTex : tex;
   VkDescriptorImageInfo bi3{GetSampler(bumpBind->m_SamplerFlags), bumpBind->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  VkWriteDescriptorSet w[4]{};
-  for (int i = 0; i < 4; i++)
+  // the shadow map; the shadow pass itself (or no shadows) gets the stand-in
+  VkImageView shadowView = (m_bShadowsReady && !m_bShadowPass) ? m_ShadowView : m_ShadowDummyView;
+  VkDescriptorImageInfo si4{m_ShadowSampler, shadowView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const bool bShadowBinding = m_ShadowSampler && shadowView;
+  VkWriteDescriptorSet w[5]{};
+  for (int i = 0; i < 5; i++)
   {
     w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w[i].dstBinding = i;
@@ -1022,10 +1270,13 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   w[1].pImageInfo = &ii[1];
   w[2].pBufferInfo = &ub;
   w[3].pImageInfo = &bi3;
-  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 4, w);
+  w[4].pImageInfo = &si4;
+  if (!bShadowBinding)
+    LEAF_EXIT(6);   // shadow resources are created at the first 3D frame
+  m_pfnPushDescriptor(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_MeshLayout, 0, 5, w);
 
   MeshPush pc;
-  const Mat4 &vpm = bNearest ? m_ViewProjNear : m_ViewProj3D;
+  const Mat4 &vpm = m_bShadowPass ? m_ShadowVP : bNearest ? m_ViewProjNear : m_ViewProj3D;
   Mat4 mvp = obj ? FromMatrix44(obj->m_Matrix) * vpm : vpm;
   memcpy(pc.mvp, mvp.m, sizeof(pc.mvp));
   int at = 0;
@@ -1084,7 +1335,15 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   else
     pc.ambient[0] = pc.ambient[1] = pc.ambient[2] = 1.0f;
-  pc.ambient[3] = bumpTex ? 1.0f : 0.0f;   // normal map bound
+  // ambient.w bits: 1 normal map bound, 2 receives sun shadows (opaque
+  // ground, architecture and lit objects; not water, layers or cut-out
+  // leaves, whose own shadows would speckle them)
+  {
+    int bits = bumpTex ? 1 : 0;
+    if (!water && !bLayer && !blend && !bNearest && at == 0)
+      bits |= 2;
+    pc.ambient[3] = (float)bits;
+  }
   {
     Mat4 world = obj ? FromMatrix44(obj->m_Matrix) : Mat4();
     memcpy(pc.world, world.m, sizeof(pc.world));
@@ -1126,7 +1385,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   }
   if (bTangents)
   {
-    if (!GeomBind(vb->m_VS[VSF_TANGENTS].m_VData, (VkDeviceSize)vb->m_NumVerts * sizeof(SPipTangents), vb->m_bDynamic, bufs[3], offs[3]))
+    if (!GeomBind(tangData, tangBytes, false, bufs[3], offs[3]))
       LEAF_EXIT(8);
   }
   vkCmdBindVertexBuffers(cmd, 0, 4, bufs, offs);
@@ -1378,10 +1637,14 @@ void CVKRenderer::DrawRenderItem(SRendItemPre *ri)
       DrawLeaf((CREOcLeaf *)re, pShader, pRes, obj);
       break;
     case eDATA_ClientPoly:
+      if (m_bShadowPass)
+        break;
       DrawClientPoly((CREClientPoly *)re, pShader, pRes, obj);
       m_n3DDrawn++;
       break;
     case eDATA_Sky:
+      if (m_bShadowPass)
+        break;
       DrawSky((CRESky *)re, pShader);
       m_n3DDrawn++;
       break;
@@ -1404,6 +1667,16 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
     // frame become render items here, as in the D3D9 pipeline.
     EF_UpdateSplashes(m_RP.m_RealTime);
     EF_AddClientPolys3D();
+    // sort the lists first: the shadow pass walks them too
+    static const int sortLists[] = {EFSLIST_PREPROCESS_ID, EFSLIST_GENERAL_ID, EFSLIST_LAST_ID};
+    for (int list : sortLists)
+    {
+      int nums = SRendItem::m_StartRI[rl - 1][list];
+      int nume = SRendItem::m_RendItems[list].Num();
+      if (nume - nums > 1)
+        SRendItem::mfSort(&SRendItem::m_RendItems[list][nums], nume - nums);
+    }
+    ShadowPass(rl);
     if (!UploadFrameData())
       return;
     // Distant vegetation: the D3D9 renderer swaps trees for sprites it renders
@@ -1430,9 +1703,7 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
       int nume = SRendItem::m_RendItems[list].Num();
       if (nume - nums < 1)
         continue;
-      if (list == EFSLIST_PREPROCESS_ID || list == EFSLIST_GENERAL_ID || list == EFSLIST_LAST_ID)
-        SRendItem::mfSort(&SRendItem::m_RendItems[list][nums], nume - nums);
-      else if (list == EFSLIST_DISTSORT_ID)
+      if (list == EFSLIST_DISTSORT_ID)
         SRendItem::mfSortByDist(&SRendItem::m_RendItems[list][nums], nume - nums);
       for (int i = nums; i < nume; i++)
         DrawRenderItem(&SRendItem::m_RendItems[list][i]);

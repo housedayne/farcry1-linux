@@ -310,7 +310,7 @@ private:
   void GeomForget(const void *data);
   bool GeomBind(const void *data, VkDeviceSize bytes, bool bDynamic, VkBuffer &buf, VkDeviceSize &offset);
   bool CreateMeshPipelineLayout();
-  VkPipeline GetMeshPipeline(int vertexFormat, int blendBits, int colorMask, int lmStride = 0, bool bTangents = false);
+  VkPipeline GetMeshPipeline(int vertexFormat, int blendBits, int colorMask, int lmStride = 0, bool bTangents = false, bool bShadow = false);
   void DrawRenderItem(struct SRendItemPre *ri);
   void DrawLeaf(class CREOcLeaf *re, struct SShader *pShader, struct SRenderShaderResources *pRes, class CCObject *obj);
 
@@ -334,7 +334,17 @@ private:
   VkBuffer m_FrameUBOBuf = VK_NULL_HANDLE;
   VkDeviceSize m_FrameUBOOff = 0;
   int m_FrameLightIndex[32];   // engine light slot -> UBO slot, -1: none
-  bool UploadFrameData();   // sky faces: no wrap-around at their edges
+  bool UploadFrameData();
+  // Sun shadows: one depth map following the camera (vk_world.cpp)
+  VkImage m_ShadowImg = VK_NULL_HANDLE, m_ShadowDummyImg = VK_NULL_HANDLE;
+  VkDeviceMemory m_ShadowMem = VK_NULL_HANDLE, m_ShadowDummyMem = VK_NULL_HANDLE;
+  VkImageView m_ShadowView = VK_NULL_HANDLE, m_ShadowDummyView = VK_NULL_HANDLE;
+  VkSampler m_ShadowSampler = VK_NULL_HANDLE;
+  bool m_bShadowPass = false, m_bShadowsReady = false, m_bShadowMapRead = false, m_bShadowInit = false;
+  vk::Mat4 m_ShadowVP;
+  bool CreateShadowMaps();
+  void DestroyShadowMaps();
+  bool ShadowPass(int rl);   // sky faces: no wrap-around at their edges
   int m_n3DItems = 0, m_n3DDrawn = 0;
 
   // testing aids (see README: FC_SCREENSHOT_FRAMES, FC_QUIT_AFTER_FRAMES)

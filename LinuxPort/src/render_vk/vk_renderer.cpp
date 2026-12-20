@@ -639,6 +639,7 @@ void CVKRenderer::ShutDown(bool bReInit)
   if (m_PipeLayout) vkDestroyPipelineLayout(m_Device, m_PipeLayout, nullptr);
   if (m_SetLayout) vkDestroyDescriptorSetLayout(m_Device, m_SetLayout, nullptr);
   if (m_MeshSetLayout) vkDestroyDescriptorSetLayout(m_Device, m_MeshSetLayout, nullptr);
+  DestroyShadowMaps();
 
   for (int i = 0; i < FRAMES; i++)
   {

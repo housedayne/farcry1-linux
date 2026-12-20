@@ -15,4 +15,6 @@ layout(set = 0, binding = 2, std140) uniform Frame {
   vec4 fogParams;      // start, end, unused, time (seconds)
   vec4 lightPos[32];   // xyz, radius (0: directional; xyz = direction towards the light)
   vec4 lightColor[32];
+  mat4 shadowVP;       // world -> shadow map clip space (row-vector convention, used as-is)
+  vec4 shadowParams;   // on, texel size, strength, depth bias
 } fr;
