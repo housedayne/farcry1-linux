@@ -47,7 +47,22 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-  vec4 c = texture(diffuseTex, inUV) * inColor;
+  vec4 c;
+  if (pc.params.w > 2.5)
+  {
+    // Beach foam (TerrainWaterBeach): the "wave1" band slides up and back
+    // along the shore on a slow sine (translate amp 0.25, scale 2 +- 0.9,
+    // 0.1 Hz, the scale lagging a little behind), edges clamped.
+    float t = fr.fogParams.w;
+    float shift = 0.25 * sin(6.2832 * 0.1 * t);
+    float scale = 2.0 + 0.9 * sin(6.2832 * (0.1 * t + 0.15));
+    vec2 uv = vec2(inUV.x, (inUV.y - 0.5) * scale + 0.5 + shift);
+    c = texture(diffuseTex, uv) * inColor;
+    if (uv.y < 0.0 || uv.y > 1.0)
+      c.a = 0.0;
+  }
+  else
+    c = texture(diffuseTex, inUV) * inColor;
   int lightMode = int(pc.light.x + 0.5);
   if (lightMode == 2)
     c.rgb *= texture(lightmapTex, inLMUV).rgb * pc.light.w;

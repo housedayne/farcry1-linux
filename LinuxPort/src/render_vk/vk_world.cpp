@@ -1002,7 +1002,7 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
 
   STexPicVK *lmBind = lmTex ? lmTex : tex;
   VkDescriptorImageInfo ii[2] = {
-    {GetSampler(tex->m_SamplerFlags), tex->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {GetSampler(tex->m_SamplerFlags | (water == 2 ? VKS_CLAMP : 0)), tex->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {GetSampler(lmBind->m_SamplerFlags | VKS_CLAMP), lmBind->m_Img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
   };
   VkDescriptorBufferInfo ub{m_FrameUBOBuf, m_FrameUBOOff, sizeof(FrameUBO)};
@@ -1089,6 +1089,8 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
     Mat4 world = obj ? FromMatrix44(obj->m_Matrix) : Mat4();
     memcpy(pc.world, world.m, sizeof(pc.world));
   }
+  if (water == 2)
+    pc.params[3] = 3.0f;   // beach foam: the wave washes in and out (mesh.frag)
   if (bLayer)
   {
     const float *cd = (const float *)re->m_CustomData;
@@ -1308,6 +1310,50 @@ void CVKRenderer::DrawSky(CRESky *re, SShader *ef)
     face(ef->m_Sky->m_SkyBox[0], p, tSide2, 6);
   }
   m_bForceClamp = false;
+
+  // Cloud layer (CRESky::DrawSkySphere, the sky shader's second pass): a
+  // shallow dome over the camera that fades out towards the horizon, with
+  // the pass's texture drifting slowly and its blend state.
+  if (ef->m_Passes.Num() > 1 && ef->m_Passes[1].m_TUnits.Num())
+  {
+    SShaderPass &cp = ef->m_Passes[1];
+    STexPic *ctp = cp.m_TUnits[0].m_TexPic;
+    if (!ctp && cp.m_TUnits[0].m_AnimInfo && cp.m_TUnits[0].m_AnimInfo->m_TexPics.Num())
+      ctp = cp.m_TUnits[0].m_AnimInfo->m_TexPics[0];
+    if ((m_pCurTex = UsableTexture(ctp)) != nullptr)
+    {
+      const float nWSize = 256.0f / 16.0f, fHeight = ef->m_Sky->m_fSkyLayerHeight;
+      const float t = (float)fmod(m_RP.m_RealTime, 10000.0) * 0.004f;
+      int cst = (int)cp.m_RenderState;
+      if (!(cst & GS_BLEND_MASK))
+        cst |= GS_BLSRC_SRCALPHA | GS_BLDST_ONEMINUSSRCALPHA;
+      m_CurState = (cst & ~GS_DEPTHWRITE) | GS_NODEPTHTEST;
+      float a_out = 1.0f;
+      for (int r = 0; r < 3; r++)
+      {
+        float a_in = a_out;
+        a_out = 1.0f - r / 2.0f;
+        a_out *= a_out; a_out *= a_out; a_out *= a_out;
+        struct_VERTEX_FORMAT_P3F_COL4UB_TEX2F v[20];
+        int n = 0;
+        for (int i = 0; i <= 360; i += 40)
+        {
+          float rad = i * (gf_PI / 180.0f);
+          for (int k = 0; k < 2; k++)
+          {
+            float rr = (float)(r + k);
+            v[n].xyz = Vec3(sinf(rad) * nWSize * rr, cosf(rad) * nWSize * rr, fHeight + 8 - rr * 8);
+            v[n].color.bcolor[0] = v[n].color.bcolor[1] = v[n].color.bcolor[2] = 255;
+            v[n].color.bcolor[3] = (byte)(255.0f * min(1.0f, max(0.0f, (k ? a_out : a_in) * re->m_fAlpha)));
+            v[n].st[0] = v[n].xyz.x / (nWSize * 3) + t;
+            v[n].st[1] = v[n].xyz.y / (nWSize * 3) + t * 0.6f;
+            n++;
+          }
+        }
+        Draw(v, n, nullptr, 0, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, mvp, 0);
+      }
+    }
+  }
   m_CurState = prevState;
   m_CullMode = prevCull;
   m_pCurTex = prevTex;
@@ -1360,6 +1406,22 @@ void CVKRenderer::EF_EndEf3D(int nFlags)
     EF_AddClientPolys3D();
     if (!UploadFrameData())
       return;
+    // Distant vegetation: the D3D9 renderer swaps trees for sprites it renders
+    // into textures (MakeSprite); this renderer keeps them as models instead,
+    // out to about the fog distance, unless the player has chosen a ratio.
+    static bool s_bSpriteRatioSet = false;
+    if (!s_bSpriteRatioSet)
+    {
+      if (ICVar *cv = iConsole->GetCVar("e_vegetation_sprites_distance_ratio"))
+      {
+        s_bSpriteRatioSet = true;
+        if (cv->GetFVal() == 1.0f)
+        {
+          cv->Set(8.0f);
+          iLog->Log("Vulkan renderer: e_vegetation_sprites_distance_ratio 8 (trees stay models in the distance)");
+        }
+      }
+    }
     static const int order[] = {EFSLIST_PREPROCESS_ID, EFSLIST_STENCIL_ID, EFSLIST_GENERAL_ID,
                                 EFSLIST_UNSORTED_ID, EFSLIST_DISTSORT_ID, EFSLIST_LAST_ID};
     for (int list : order)
