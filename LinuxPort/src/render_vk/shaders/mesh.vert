@@ -4,7 +4,7 @@
 
 layout(push_constant) uniform Push {
   mat4 mvp;      // world * view * projection, row-vector convention (v * M), used as-is
-  vec4 params;   // x: alpha test mode (GS_ALPHATEST_*), y: unused, z: texgen on, w: unused
+  vec4 params;   // x: alpha test mode (GS_ALPHATEST_*), y: alpha ref / time, z: texgen on, w: sea surface
   vec4 color;    // constant colour (object / material)
   vec4 texGenS;  // with params.z = 1: u = dot(texGenS, (pos, 1)) (Crytek's ObjectLinear texgen)
   vec4 texGenT;  //                    v = dot(texGenT, (pos, 1))

@@ -743,19 +743,20 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   float waterS[4] = {0.125f, 0, 0, 0}, waterT[4] = {0, 0.125f, 0, 0};
   if (water)
   {
-    tex = NamedTexture(water == 1 ? "Textures/liquids/W01blue03" : "wave1", pShader);
-    if (!tex)
-    {
-      // game file missing: a plain sea colour, so the water still shows
-      static const float sea[4] = {0.10f, 0.28f, 0.36f, 1.0f}, foam[4] = {0.85f, 0.9f, 0.9f, 0.6f};
-      memcpy(tint, water == 1 ? sea : foam, sizeof(tint));
-      tex = White3D();
-    }
+    // The sea is our own shader (mesh.frag, params.w); the texture its
+    // low-spec technique names is not in the retail game. The foam uses the
+    // game's "wave1".
     if (water == 1)
+      tex = White3D();
+    else
     {
-      Vec3d cp = GetCamera().GetPos();
-      waterS[3] = cp.x / 8;
-      waterT[3] = cp.y / 8;
+      tex = NamedTexture("wave1", pShader);
+      if (!tex)
+      {
+        static const float foam[4] = {0.85f, 0.9f, 0.9f, 0.6f};
+        memcpy(tint, foam, sizeof(tint));
+        tex = White3D();
+      }
     }
   }
   if (!tex && re->m_CustomTexBind[0] > 0)
@@ -863,6 +864,8 @@ void CVKRenderer::DrawLeaf(CREOcLeaf *re, SShader *pShader, SRenderShaderResourc
   pc.fogParams[3] = 0.0f;
   if (water == 1)
   {
+    pc.params[1] = (float)fmod(m_RP.m_RealTime, 3600.0);
+    pc.params[3] = 1.0f;
     pc.params[2] = 1.0f;
     memcpy(pc.texGenS, waterS, sizeof(waterS));
     memcpy(pc.texGenT, waterT, sizeof(waterT));

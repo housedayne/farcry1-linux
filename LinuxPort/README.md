@@ -318,8 +318,10 @@ fills every frame) and draws those lists with its own shaders.
   that (patch 0019), but not the D3D/Cg hardware scripts. Foliage is cut out
   by the material's alpha reference, or at alpha 128 for the plant
   templates (patch 0020).
-* Sky box, water (sea surface, beach foam, sea floor) after the simplest
-  techniques of the water shaders, linear distance fog from the engine's fog
+* Sky box; water: the sea is our own shader (travelling waves lighting the
+  surface, sun sparkle, deeper colour offshore; the low-spec texture the game
+  names is not in the retail data), beach foam and sea floor after the
+  simplest techniques of the water shaders; linear distance fog from the engine's fog
   settings, and particles, decals and muzzle flashes (the polygons the game
   hands over during the frame). The first-person weapon is drawn with its
   own camera and depth range, as in D3D9.
